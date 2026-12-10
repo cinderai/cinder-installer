@@ -18,7 +18,7 @@ typedef struct {
     char err[300], token_msg[300], probe_msg[2000], switch_msg[2000], hostfp[2000];
     sbuf log, tail;
     runner run;
-    int nav, au_ack, run_on, run_kind, log_open, host_open, sudo_ack, xfce_open, xfce_running, verify_started;
+    int nav, au_ack, rocm_ack, run_on, run_kind, log_open, host_open, sudo_ack, xfce_open, xfce_running, verify_started;
     job xj;
     uint32_t dim, warn, good, bad, accent;
 } gui;
@@ -109,7 +109,7 @@ static void draw_fields(gui *s, int step)
     for (int f = 0; f < F_COUNT; f++)
         if (FIELDS[f].step == step && field_shown(&s->a->c, f) && FIELDS[f].help[0]) {
             if (step == S_TARGET && f == F_SUDO_PASS && !(s->a->have_hw && s->a->ex.sudo == SUDO_PASS)) continue;
-            if (f == F_PROFILE || f == F_LLM_BE || f == F_STT_BE || f == F_IMG_BE) continue;
+            if (f == F_PROFILE || f == F_LLM_BE || f == F_STT_BE || f == F_IMG_BE || f == F_ROCM_INSTALL) continue;
             draw_field(s, f);
             if (f == F_DISCORD_TOKEN && cfg_get(&s->a->c, F_DISCORD_TOKEN)[0]) {
                 if (goome_ui_button(s->u, "Test the token with Discord")) app_test_token(s->a, s->token_msg, sizeof(s->token_msg));
@@ -133,6 +133,18 @@ static void backends_view(gui *s, int edit)
         dimtext(s, backend_note(c, k, note, sizeof(note)));
     }
     if (cfg_cpu(c)) dimtext(s, "Training: her weekly LoRA training needs an NVIDIA GPU, so it stays off here. Train on an NVIDIA machine, or skip it. The dashboard's GPU tab stays empty.");
+    if (edit && field_shown(c, F_ROCM_INSTALL)) {
+        hw *h = &s->a->h;
+        char line[300];
+        snprintf(line, sizeof(line), "AMD card: %s, chip %s%s. %s", h->amd_name[0] ? h->amd_name : "unknown", h->gfx[0] ? h->gfx : "unknown", h->gfx_guessed ? " (from its name)" : "", h->rocm_card ? "It is on ROCm's supported list." : "It is not on ROCm's supported list, Vulkan is the safe choice.");
+        dimtext(s, line);
+        draw_field(s, F_ROCM_INSTALL);
+        if (cfg_on(c, F_ROCM_INSTALL)) {
+            goome_ui_push_color(u, GOOME_S_TEXT, s->warn);
+            goome_ui_checkbox(u, "Yes, install ROCm (several GB, needs sudo, falls back to Vulkan if it fails)", &s->rocm_ack);
+            goome_ui_pop(u, 1);
+        }
+    }
     if (edit) {
         static int open_be;
         if (goome_ui_collapsing(u, "Change where the parts run", &open_be)) {
@@ -626,7 +638,7 @@ static void step_done(gui *s)
         dimtext(s, "1. In the Discord developer portal, Bot page: turn on the Message Content and Server Members intents.\n2. Invite her with the link above.\n3. Say hi to her in your server.");
         if (cfg_on(&a->c, F_BROWSER)) dimtext(s, "4. Brave: brave://extensions, turn on Developer mode, Load unpacked, pick the browser folder in the install folder. The bridge token is CINDER_BRIDGE_TOKEN in cinder.env.");
         char t[300];
-        if (cfg_on(&a->c, F_AUTO_UPDATE)) snprintf(t, sizeof(t), "Auto-update is on: every %d minutes it looks for a new %s release of the bot. sh <install folder>/updater/cinder-update.sh --status shows what it sees.", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
+        if (cfg_on(&a->c, F_AUTO_UPDATE)) snprintf(t, sizeof(t), "Auto-update is on: every %d minutes it looks for new versions of every part (bot on %s). sh <install folder>/updater/cinder-update.sh --status shows what it sees.", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
         else snprintf(t, sizeof(t), "Auto-update is off. Run the installer again and tick it on the Channel step to turn it on (channel %s).", channel_name(channel_of(&a->c, CP_BOT)));
         dimtext(s, t);
     }
@@ -662,6 +674,7 @@ static int can_next(gui *s, char *why, size_t cap)
         if (!a->have_hw) return snprintf(why, cap, "press Check the machine first"), 0;
         if (s->xfce_running) return snprintf(why, cap, "wait for the XFCE install to finish"), 0;
         if (a->ex.sudo == SUDO_PASS && !cfg_get(&a->c, F_SUDO_PASS)[0] && a->mode == EX_REAL) return snprintf(why, cap, "sudo there wants a password, fill it in"), 0;
+        if (field_shown(&a->c, F_ROCM_INSTALL) && cfg_on(&a->c, F_ROCM_INSTALL) && !s->rocm_ack) return snprintf(why, cap, "confirm the ROCm install, or untick it to stay on Vulkan"), 0;
         return 1;
     case S_WHAT:
         if (!cfg_check_step(&a->c, S_WHAT, why, cap, &bad)) return 0;

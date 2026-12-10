@@ -95,6 +95,14 @@ static const gpupkg *find_gpupkg(const char *pm)
 
 static int stt_cpp(const cfg *c) { return local_on(c, MK_STT) && (be_stt(c) == B_VULKAN || be_stt(c) == B_ROCM); }
 static int img_cpp(const cfg *c) { return local_on(c, MK_IMAGE) && be_img(c) != B_CUDA; }
+int uses_shims(const cfg *c) { return stt_cpp(c) || img_cpp(c); }
+
+const char *shim_services(const cfg *c, char *out, size_t cap)
+{
+    snprintf(out, cap, "%s%s%s", stt_cpp(c) ? "cinder-whispercpp cinder-whisper" : "", stt_cpp(c) && img_cpp(c) ? " " : "", img_cpp(c) ? "cinder-image" : "");
+    return out;
+}
+
 static int needs_venv(const cfg *c) { return (local_on(c, MK_STT) && !stt_cpp(c)) || local_on(c, MK_TTS) || (local_on(c, MK_IMAGE) && !img_cpp(c)); }
 static int uses_vulkan(const cfg *c)
 {
@@ -302,7 +310,7 @@ static void updater_task(const cfg *c, const char *prefix, const char *ru, task_
     else
         sb_add(&t->script, "$SC disable --now cinder-update.timer >/dev/null 2>&1 || true\nsay \"auto-update is installed but off (turn it on by running the installer again)\"\n");
     sb_addf(&t->script, "CINDER_UPDATE_ENV=\"$P/auto-update.env\" sh \"$P/updater/cinder-update.sh\" --status || echo \"note: the updater could not read the %s releases yet\"\n", channel_name(channel_of(c, CP_BOT)));
-    if (on) doesf(t, "turn on the auto-update timer: every %d minutes it looks for a new %s release of the bot, waits until she is idle, restarts her and rolls back if she does not come up", au_minutes(c), channel_name(channel_of(c, CP_BOT)));
+    if (on) doesf(t, "turn on the auto-update timer: every %d minutes it looks for new versions of every installed part (the bot on %s), waits until she is idle, restarts her and rolls back if she does not come up", au_minutes(c), channel_name(channel_of(c, CP_BOT)));
     else doesf(t, "install the updater with its timer switched off%s", "");
 }
 
@@ -344,6 +352,49 @@ void units_prelude(sbuf *b, const cfg *c)
     }
     sb_add(b, "UD=\"$HOME/.config/systemd/user\"\nmkdir -p \"$UD\"\nexport XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"\nSC=\"systemctl --user\"\n"
               "if command -v loginctl >/dev/null 2>&1; then loginctl enable-linger \"$(id -un)\" 2>/dev/null || sudo -n loginctl enable-linger \"$(id -un)\" 2>/dev/null || echo \"warning: could not turn on lingering, services stop when you log out (run: sudo loginctl enable-linger $(id -un))\"; fi\n");
+}
+
+void rocm_task(const cfg *c, const hw *h, const char *prefix, const char *ru, task_list *out)
+{
+    if (cfg_int(c, F_PROFILE) != P_AMD || !cfg_on(c, F_ROCM_INSTALL)) return;
+    task *t = task_add(out, "rocm", "AMD ROCm", 1);
+    if (!t) return;
+    task_header(&t->script, c, prefix, ru);
+    char repo[64];
+    const char *kind = rocm_distro(h, repo, sizeof(repo));
+    sb_add(&t->script, "set +e\nrocm_ok() { for r in rocminfo /opt/rocm/bin/rocminfo; do if command -v \"$r\" >/dev/null 2>&1 && \"$r\" 2>/dev/null | grep -q gfx; then return 0; fi; done; return 1; }\n"
+                       "fallback() { echo \"note: $1, so chat, vision and pictures stay on Vulkan\"; touch \"$P/rocm-failed\"; exit 0; }\n"
+                       "if rocm_ok; then say \"ROCm already works here\"; exit 0; fi\n");
+    if (!h->rocm_card) sb_addf(&t->script, "echo \"note: %s (%s) is not on ROCm's supported list, trying anyway\"\n", h->amd_name[0] ? h->amd_name : "this card", h->gfx[0] ? h->gfx : "unknown chip");
+    if (!kind) {
+        sb_addf(&t->script, "fallback \"ROCm has no install route for %s\"\n", h->os[0] ? h->os : "this system");
+        doesf(t, "skip ROCm: no supported install route for %s, stay on Vulkan", h->os[0] ? h->os : "this system");
+        return;
+    }
+    if (!strcmp(kind, "deb") || !strcmp(kind, "rpm") || !strcmp(kind, "suse")) {
+        const char *pat = !strcmp(kind, "deb") ? "amdgpu-install_[^\\\"]*_all\\.deb" : "amdgpu-install-[^\\\"]*\\.noarch\\.rpm";
+        sb_addf(&t->script, "U=https://repo.radeon.com/amdgpu-install/latest/%s/\n"
+                            "F=$(curl -fsSL \"$U\" | grep -o '%s' | head -n 1)\n"
+                            "[ -n \"$F\" ] || fallback \"AMD's package list for %s could not be read\"\n"
+                            "say \"downloading $F from repo.radeon.com\"\n"
+                            "curl -fsSL --retry 3 -o \"$S/$F\" \"$U$F\" || fallback \"the amdgpu-install download failed\"\n", repo, pat, repo);
+        if (!strcmp(kind, "deb")) sb_add(&t->script, "DEBIAN_FRONTEND=noninteractive apt-get install -y -q \"$S/$F\" || fallback \"amdgpu-install did not install\"\nDEBIAN_FRONTEND=noninteractive apt-get update -q\n");
+        else if (!strcmp(kind, "rpm")) sb_add(&t->script, "dnf install -y \"$S/$F\" || fallback \"amdgpu-install did not install\"\n");
+        else sb_add(&t->script, "zypper --non-interactive install --allow-unsigned-rpm \"$S/$F\" || fallback \"amdgpu-install did not install\"\n");
+        sb_add(&t->script, "say \"installing ROCm (several GB, this takes a while)\"\n"
+                           "DEBIAN_FRONTEND=noninteractive amdgpu-install -y --usecase=rocm --no-dkms 2>&1 | tail -n 5\n"
+                           "rm -f \"$S/$F\"\n");
+        doesf(t, "install AMD's ROCm with amdgpu-install from repo.radeon.com (%s, --usecase=rocm --no-dkms)", repo);
+    } else if (!strcmp(kind, "fedora")) {
+        sb_add(&t->script, "say \"installing ROCm from Fedora's packages\"\ndnf install -y rocminfo rocm-hip rocm-runtime rocm-smi || fallback \"the ROCm packages did not install\"\n");
+        doesf(t, "install ROCm from Fedora's own packages (rocminfo, rocm-hip, rocm-runtime, rocm-smi)%s", "");
+    } else {
+        sb_add(&t->script, "say \"installing ROCm from Arch's packages\"\npacman -Syu --needed --noconfirm rocm-hip-runtime rocminfo || fallback \"the ROCm packages did not install\"\n");
+        doesf(t, "install ROCm from Arch's packages (rocm-hip-runtime, rocminfo)%s", "");
+    }
+    sb_add(&t->script, "for u in \"$U\" \"${SUDO_USER:-}\" ollama; do [ -n \"$u\" ] && id \"$u\" >/dev/null 2>&1 && usermod -aG render,video \"$u\"; done\n"
+                       "if rocm_ok; then rm -f \"$P/rocm-failed\"; say \"ROCm works: $( (rocminfo 2>/dev/null || /opt/rocm/bin/rocminfo) | grep -m1 -o 'gfx[0-9a-f]*')\"; else fallback \"rocminfo shows no GPU after the install (a reboot may be needed)\"; fi\n");
+    doesf(t, "add the service user and ollama to the render and video groups, check rocminfo, and fall back to Vulkan if ROCm does not work%s", "");
 }
 
 void xfce_task(const cfg *c, const hw *h, task *t)
@@ -420,6 +471,8 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
 
     size_t hl = strlen(h->home);
     int in_home = hl > 1 && !strncmp(prefix, h->home, hl) && prefix[hl] == '/';
+    rocm_task(c, h, prefix, ru, out);
+
     if ((t = task_add(out, "folders", "Folders and service user", sys || !in_home))) {
         task_header(&t->script, c, prefix, ru);
         if (sys) {
@@ -551,17 +604,16 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
                    "i=0; until curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 60 ] || fail \"Ollama did not come up on 127.0.0.1:11434\"; sleep 1; done\nsay \"Ollama is up\"\n");
             does(t, "install Ollama if it is missing (ollama.com/install.sh) and start it%s", "");
             int lb = be_llm(c);
-            sb_add(&t->script, "if [ -d /run/systemd/system ]; then\n  mkdir -p /etc/systemd/system/ollama.service.d\n  cat > /etc/systemd/system/ollama.service.d/cinder.conf <<'CINDER_OLLAMA_END'\n[Service]\n");
-            if (lb == B_CPU) sb_add(&t->script, "Environment=CUDA_VISIBLE_DEVICES=-1\nEnvironment=HIP_VISIBLE_DEVICES=-1\nEnvironment=ROCR_VISIBLE_DEVICES=-1\nEnvironment=OLLAMA_VULKAN=0\n");
-            else if (lb == B_VULKAN) sb_add(&t->script, "Environment=OLLAMA_VULKAN=1\nEnvironment=HIP_VISIBLE_DEVICES=-1\n");
-            else if (lb == B_ROCM) sb_add(&t->script, "Environment=OLLAMA_VULKAN=0\n");
-            else sb_add(&t->script, "Environment=OLLAMA_VULKAN=0\n");
-            sb_add(&t->script, "CINDER_OLLAMA_END\n");
+            if (lb == B_ROCM) sb_add(&t->script, "ROCM_OK=0; for r in rocminfo /opt/rocm/bin/rocminfo; do if command -v \"$r\" >/dev/null 2>&1 && \"$r\" 2>/dev/null | grep -q gfx; then ROCM_OK=1; break; fi; done\nif [ \"$ROCM_OK\" = 0 ]; then echo \"note: ROCm is not working here (rocminfo shows no GPU), Ollama uses Vulkan instead\"; fi\n");
+            sb_add(&t->script, "if [ -d /run/systemd/system ]; then\n  mkdir -p /etc/systemd/system/ollama.service.d\n");
+            if (lb == B_CPU) sb_add(&t->script, "  printf '[Service]\\nEnvironment=CUDA_VISIBLE_DEVICES=-1\\nEnvironment=HIP_VISIBLE_DEVICES=-1\\nEnvironment=ROCR_VISIBLE_DEVICES=-1\\nEnvironment=OLLAMA_VULKAN=0\\n' > /etc/systemd/system/ollama.service.d/cinder.conf\n");
+            else if (lb == B_VULKAN) sb_add(&t->script, "  printf '[Service]\\nEnvironment=OLLAMA_VULKAN=1\\nEnvironment=HIP_VISIBLE_DEVICES=-1\\n' > /etc/systemd/system/ollama.service.d/cinder.conf\n");
+            else if (lb == B_ROCM) sb_add(&t->script, "  if [ \"$ROCM_OK\" = 1 ]; then printf '[Service]\\nEnvironment=OLLAMA_VULKAN=0\\n' > /etc/systemd/system/ollama.service.d/cinder.conf; else printf '[Service]\\nEnvironment=OLLAMA_VULKAN=1\\nEnvironment=HIP_VISIBLE_DEVICES=-1\\n' > /etc/systemd/system/ollama.service.d/cinder.conf; fi\n");
+            else sb_add(&t->script, "  printf '[Service]\\nEnvironment=OLLAMA_VULKAN=0\\n' > /etc/systemd/system/ollama.service.d/cinder.conf\n");
             if (lb == B_VULKAN || lb == B_ROCM) sb_add(&t->script, "  for g in render video; do if getent group \"$g\" >/dev/null 2>&1 && id ollama >/dev/null 2>&1; then usermod -aG \"$g\" ollama; fi; done\n");
             sb_add(&t->script, "  systemctl daemon-reload\n  systemctl restart ollama\n  i=0; until curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 60 ] || fail \"Ollama did not come back\"; sleep 1; done\nfi\n");
-            if (lb == B_ROCM) sb_add(&t->script, "command -v rocminfo >/dev/null 2>&1 || echo \"note: ROCm is picked but rocminfo is missing, install AMD's ROCm driver (amdgpu-install) or switch chat to Vulkan\"\n");
             if (lb == B_VULKAN) sb_add(&t->script, "vulkaninfo --summary 2>/dev/null | grep -m1 deviceName || echo \"note: vulkaninfo found no GPU, Ollama will fall back to the CPU\"\n");
-            does(t, lb == B_CPU ? "run Ollama on the CPU (GPU libraries switched off for it)%s" : lb == B_VULKAN ? "run Ollama on Vulkan (OLLAMA_VULKAN=1, ollama in the render and video groups)%s" : lb == B_ROCM ? "run Ollama on ROCm (needs AMD's ROCm driver)%s" : "run Ollama on CUDA%s", "");
+            does(t, lb == B_CPU ? "run Ollama on the CPU (GPU libraries switched off for it)%s" : lb == B_VULKAN ? "run Ollama on Vulkan (OLLAMA_VULKAN=1, ollama in the render and video groups)%s" : lb == B_ROCM ? "run Ollama on ROCm, or on Vulkan if rocminfo shows no GPU%s" : "run Ollama on CUDA%s", "");
         }
         if ((t = task_add(out, "llm-models", "Chat and vision models", 0))) {
             task_header(&t->script, c, prefix, ru);
@@ -663,15 +715,16 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
         int ib = be_img(c);
         const char *variant = ib == B_ROCM ? "-rocm-10.1.0" : ib == B_VULKAN ? "-vulkan" : "";
         const char *sum = ib == B_ROCM ? SDCPP_SHA_ROCM : ib == B_VULKAN ? SDCPP_SHA_VULKAN : SDCPP_SHA_CPU;
-        sb_addf(&t->script, "T=" SDCPP_TAG "\nZ=sd-%s-bin-Linux-Ubuntu-24.04-x86_64%s.zip\n", SDCPP_COMMIT, variant);
+        sb_addf(&t->script, "T=" SDCPP_TAG "\nZ=sd-%s-bin-Linux-Ubuntu-24.04-x86_64%s.zip\nSUM=%s\n", SDCPP_COMMIT, variant, sum);
+        if (ib == B_ROCM) sb_add(&t->script, "ROCM_OK=0; for r in rocminfo /opt/rocm/bin/rocminfo; do if command -v \"$r\" >/dev/null 2>&1 && \"$r\" 2>/dev/null | grep -q gfx; then ROCM_OK=1; break; fi; done\nif [ \"$ROCM_OK\" = 0 ]; then Z=sd-" SDCPP_COMMIT "-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip; SUM=" SDCPP_SHA_VULKAN "; say \"ROCm is not working here, using the Vulkan build\"; fi\n");
         sb_addf(&t->script, "if [ \"$(cat \"$P/sdcpp/VERSION\" 2>/dev/null)\" != \"$T$Z\" ]; then\n"
                             "  say \"downloading stable-diffusion.cpp ($Z)\"\n"
                             "  curl -fsSL --retry 3 -o \"$S/$Z\" \"https://github.com/leejet/stable-diffusion.cpp/releases/download/$T/$Z\"\n"
-                            "  [ \"$(sha256sum \"$S/$Z\" | cut -d' ' -f1)\" = '%s' ] || fail \"stable-diffusion.cpp checksum does not match\"\n"
+                            "  [ \"$(sha256sum \"$S/$Z\" | cut -d' ' -f1)\" = \"$SUM\" ] || fail \"stable-diffusion.cpp checksum does not match\"\n"
                             "  say \"checksum ok\"\n  rm -rf \"$P/sdcpp\"; mkdir -p \"$P/sdcpp\"\n"
                             "  python3 -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \"$S/$Z\" \"$P/sdcpp\"\n"
                             "  chmod 755 \"$P/sdcpp/sd-cli\"\n  echo \"$T$Z\" > \"$P/sdcpp/VERSION\"\n  rm -f \"$S/$Z\"\nelse say \"stable-diffusion.cpp is already there\"; fi\n"
-                            "LD_LIBRARY_PATH=\"$P/sdcpp\" \"$P/sdcpp/sd-cli\" --help >/dev/null 2>&1 || fail \"sd-cli does not run on this system\"\n", sum);
+                            "LD_LIBRARY_PATH=\"$P/sdcpp\" \"$P/sdcpp/sd-cli\" --help >/dev/null 2>&1 || fail \"sd-cli does not run on this system\"\n");
         own(&t->script, c, "\"$P/sdcpp\"");
         does(t, ib == B_CPU ? "download stable-diffusion.cpp (CPU build, sha256 checked) into %s/sdcpp" : "download stable-diffusion.cpp (GPU build, sha256 checked) into %s/sdcpp", prefix);
     }
@@ -734,6 +787,8 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
         sb_add(&t->script, "ln -sf ../cinder.env \"$P/app/cinder.env\"\nsay \"wrote $P/cinder.env (mode 600)\"\n");
         sb_clear(&env);
         render_autoupdate(c, prefix, &env);
+        sb_add(&t->script, "touch \"$P/update-ui-keep.txt\"\nif [ -f \"$P/app/persona.md.orig\" ] && ! grep -qx 'persona.md' \"$P/update-ui-keep.txt\"; then echo persona.md >> \"$P/update-ui-keep.txt\"; fi\n");
+        own(&t->script, c, "\"$P/update-ui-keep.txt\"");
         sb_add(&t->script, "cat > \"$P/auto-update.env\" <<'CINDER_AU_END'\n");
         sb_add(&t->script, env.s);
         sb_add(&t->script, "CINDER_AU_END\nchmod 600 \"$P/auto-update.env\"\n");
