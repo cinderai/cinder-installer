@@ -67,11 +67,27 @@ jobs:
         run: |
           sh install.sh --build-only
           (for i in $(seq 36); do printf '\n'; done; printf '3\n\ny\n2\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu nvidia > au.txt
-          grep -q "Auto-update: on, every 30 minutes, follows dev" au.txt
+          grep -q "Auto-update: on, every 30 minutes, follows dev. Every installed part" au.txt
           grep -q "enable --now cinder-update.timer" au.txt
           grep -q "AUTO_UPDATE_ENABLED=1" au.txt
           grep -q "OnUnitActiveSec=30min" au.txt
+          grep -q 'PARTS="bot ui"' au.txt
+          grep -q "UI_CHANNEL=dev" au.txt
+          grep -q "update-ui-keep.txt" au.txt
           grep -q "TEST MODE: nothing was changed" au.txt
+      - name: ROCm install on an AMD card without it, test mode
+        if: matrix.shell == 'sh' && matrix.gpu == 'amd'
+        run: |
+          sh install.sh --build-only
+          (printf '\n\n\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu amd-norocm > rocm.txt
+          grep -q "chip gfx1101 (from its name). It is on ROCm's supported list" rocm.txt
+          grep -q "== AMD ROCm" rocm.txt
+          grep -q "repo.radeon.com/amdgpu-install/latest/ubuntu/noble" rocm.txt
+          grep -q "Ollama uses Vulkan instead" rocm.txt
+          grep -q "TEST MODE: nothing was changed" rocm.txt
+          (printf '\n\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu amd-norocm > vk.txt
+          if grep -q "== AMD ROCm" vk.txt; then echo "declining should skip ROCm"; exit 1; fi
+          grep -q "x86_64-vulkan.zip" vk.txt
       - name: API provider path, test mode
         if: matrix.shell == 'sh'
         run: |

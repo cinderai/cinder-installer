@@ -128,7 +128,7 @@ static int ask_step_fields(app *a, int step)
     printf("\n%sType ? for help on a question, < to go back a step, q to quit.%s\n", DIM, OFF);
     for (int f = 0; f < F_COUNT; f++) {
         if (FIELDS[f].step != step || !field_shown(&a->c, f)) continue;
-        if (step == S_TARGET && (f == F_SUDO_PASS || f == F_PROFILE || f == F_LLM_BE || f == F_STT_BE || f == F_IMG_BE)) continue;
+        if (step == S_TARGET && (f == F_SUDO_PASS || f == F_PROFILE || f == F_LLM_BE || f == F_STT_BE || f == F_IMG_BE || f == F_ROCM_INSTALL)) continue;
         if (FIELDS[f].help[0] == 0) continue;
         int r = ask_field(a, f);
         if (r) return r;
@@ -242,6 +242,17 @@ static int step_target(app *a)
     print_hw(a);
     r = ask_field(a, F_PROFILE);
     if (r) return r;
+    if (field_shown(&a->c, F_ROCM_INSTALL)) {
+        hw *h = &a->h;
+        printf("\n%sAMD card:%s %s, chip %s%s. %s\n", RED, OFF, h->amd_name[0] ? h->amd_name : "unknown", h->gfx[0] ? h->gfx : "unknown", h->gfx_guessed ? " (from its name)" : "", h->rocm_card ? "It is on ROCm's supported list." : "It is not on ROCm's supported list, Vulkan is the safe choice.");
+        if ((r = ask_field(a, F_ROCM_INSTALL))) return r;
+        if (cfg_on(&a->c, F_ROCM_INSTALL)) {
+            printf("  %s%s%s\n", DIM, FIELDS[F_ROCM_INSTALL].help, OFF);
+            int y2 = yes("  Install ROCm (several GB, needs sudo, falls back to Vulkan if it fails)?", 0);
+            if (y2 < 0) return QUIT;
+            if (!y2) cfg_set(&a->c, F_ROCM_INSTALL, "0");
+        }
+    }
     print_backends(a);
     int y = yes("Change where the parts run?", 0);
     if (y < 0) return QUIT;
@@ -510,7 +521,7 @@ static int step_channel(app *a)
             if (y < 0) return QUIT;
             if (!y) cfg_set(&a->c, F_AUTO_UPDATE, "0");
         }
-        if (cfg_on(&a->c, F_AUTO_UPDATE)) printf("Auto-update: on, every %d minutes, follows %s. Only the bot is updated.\n", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
+        if (cfg_on(&a->c, F_AUTO_UPDATE)) printf("Auto-update: on, every %d minutes, follows %s. Every installed part is updated together.\n", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
     }
     return 0;
 }
@@ -611,7 +622,7 @@ static void done_screen(app *a)
         printf("Next steps:\n  - in the developer portal turn on the Message Content and Server Members intents\n  - say hi to her in your server\n");
         if (cfg_on(&a->c, F_BROWSER)) printf("  - Brave: brave://extensions > Developer mode > Load unpacked > the browser folder in the install folder, the bridge token is CINDER_BRIDGE_TOKEN in cinder.env\n");
         if (cfg_cpu(&a->c)) printf("  - CPU only: her first reply after a while takes longer while the model loads\n");
-        if (cfg_on(&a->c, F_AUTO_UPDATE)) printf("  - auto-update is on: every %d minutes it looks for a new %s release of the bot (sh <install folder>/updater/cinder-update.sh --status shows what it sees)\n", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
+        if (cfg_on(&a->c, F_AUTO_UPDATE)) printf("  - auto-update is on: every %d minutes it looks for new versions of every part, the bot on %s (sh <install folder>/updater/cinder-update.sh --status shows what it sees)\n", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
         else printf("  - auto-update is off. Run the installer again and tick it on the Channel step to turn it on (channel %s)\n", channel_name(channel_of(&a->c, CP_BOT)));
     }
     if (channel_of(&a->c, CP_INSTALLER) != CH_STABLE) printf("Installer channel: %s, sh install.sh --prebuilt --channel %s fetches that build next time.\n", channel_label(channel_of(&a->c, CP_INSTALLER)), channel_name(channel_of(&a->c, CP_INSTALLER)));

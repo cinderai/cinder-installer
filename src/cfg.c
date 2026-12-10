@@ -50,6 +50,7 @@ static int cf_api(const cfg *c) { return tunnel(c) && (cfg_int(c, F_CF_METHOD) =
 static int cf_name(const cfg *c) { return tunnel(c) && cfg_int(c, F_CF_METHOD) != CF_TOKEN; }
 static int cf_zone(const cfg *c) { return tunnel(c) && cfg_int(c, F_CF_METHOD) == CF_API; }
 static int hidden(const cfg *c) { return 0; }
+static int amd_profile(const cfg *c) { return cfg_int(c, F_PROFILE) == P_AMD && !cfg_on(c, F_ROCM); }
 static int au_shown(const cfg *c) { return cfg_on(c, F_BOT); }
 static int au_on(const cfg *c) { return cfg_on(c, F_BOT) && cfg_on(c, F_AUTO_UPDATE); }
 static int ch_split(const cfg *c) { return !cfg_on(c, F_CH_SAME); }
@@ -76,6 +77,7 @@ const field FIELDS[F_COUNT] = {
     [F_VRAM] = {"vram", "VRAM", "", "0", K_INT, S_TARGET, NULL, hidden},
     [F_ROCM] = {"rocm", "ROCm found", "", "0", K_BOOL, S_TARGET, NULL, hidden},
     [F_VULKAN] = {"vulkan", "Vulkan found", "", "0", K_BOOL, S_TARGET, NULL, hidden},
+    [F_ROCM_INSTALL] = {"rocm_install", "Install AMD's ROCm for this card", "ROCm is AMD's compute stack. With it, chat, vision and pictures run on the card through ROCm, which is usually faster than Vulkan. The installer uses AMD's amdgpu-install on Ubuntu, Debian, RHEL and SUSE, or the distro packages on Fedora and Arch. It does not replace your kernel driver (no DKMS), but it is a big download (several GB). If the card is not supported or the install fails, everything stays on Vulkan.", "0", K_BOOL, S_TARGET, NULL, amd_profile},
     [F_LLM_BE] = {"llm_be", "Chat and vision run on", "Automatic picks CUDA on NVIDIA, ROCm on AMD cards that have the ROCm driver, Vulkan on other AMD and Intel GPUs, and the CPU otherwise.", "0", K_CHOICE, S_TARGET, "Automatic|CUDA|ROCm|Vulkan|CPU", NULL},
     [F_STT_BE] = {"stt_be", "Speech to text runs on", "Automatic: faster-whisper on CUDA for NVIDIA, whisper.cpp on Vulkan for AMD and Intel, faster-whisper int8 on the CPU otherwise.", "0", K_CHOICE, S_TARGET, "Automatic|GPU|CPU", NULL},
     [F_IMG_BE] = {"img_be", "Pictures run on", "Automatic: Cinder's own picture server on CUDA for NVIDIA, stable-diffusion.cpp on ROCm or Vulkan for AMD and Intel, stable-diffusion.cpp on the CPU otherwise.", "0", K_CHOICE, S_TARGET, "Automatic|GPU|CPU", NULL},
@@ -169,7 +171,7 @@ const field FIELDS[F_COUNT] = {
     [F_CH_UI] = {"channel_ui", "cinder-ui", "Which branch of cinder-ui to download.", "0", K_CHOICE, S_CHANNEL, "Same as above|" CH_CHOICES, ch_ui},
     [F_CH_BROWSER] = {"channel_browser", "cinder-browser", "Which build of the extension. If that channel has no release yet, the installer takes its branch.", "0", K_CHOICE, S_CHANNEL, "Same as above|" CH_CHOICES, ch_browser},
     [F_CH_INSTALLER] = {"channel_installer", "This installer's prebuilt", "The channel to use for the prebuilt installer next time: Review and Done show it with the matching sh install.sh --prebuilt --channel command. It does not change the one running now.", "0", K_CHOICE, S_CHANNEL, "Same as above|" CH_CHOICES, ch_split},
-    [F_AUTO_UPDATE] = {"auto_update", "Auto-update the bot from this channel", "Checks for a new release of the bot on the channel above. When one lands it waits until she is idle (no voice call, no game holding the GPU, no training), swaps it in and restarts her, and rolls back by itself if she does not come back up. Only the bot is updated: config, data, models, persona and the voice libraries are never touched, and cinder-ui and the extension stay as they are. Beta and dev builds can break.", "0", K_BOOL, S_CHANNEL, NULL, au_shown},
+    [F_AUTO_UPDATE] = {"auto_update", "Auto-update everything from these channels", "Checks for new versions of every part that is installed: the bot, cinder-ui, the browser extension and the GPU shims, each on its own channel. When something new lands it waits until she is idle (no voice call, no game holding the GPU, no training), snapshots every part it touches, swaps them in together, restarts her once and rolls all of them back if she does not come back up. Config, data, models, your persona and anything listed in update-ui-keep.txt are never overwritten. Beta and dev builds can break.", "0", K_BOOL, S_CHANNEL, NULL, au_shown},
     [F_AU_EVERY] = {"au_every", "Check every", "How often the updater looks for a new release.", "1", K_CHOICE, S_CHANNEL, "15 minutes|30 minutes|1 hour|3 hours", au_on},
 };
 
@@ -184,7 +186,7 @@ static int gpu_be(const cfg *c)
 {
     switch (cfg_int(c, F_PROFILE)) {
     case P_NVIDIA: return B_CUDA;
-    case P_AMD: return cfg_on(c, F_ROCM) ? B_ROCM : B_VULKAN;
+    case P_AMD: return cfg_on(c, F_ROCM) || cfg_on(c, F_ROCM_INSTALL) ? B_ROCM : B_VULKAN;
     case P_INTEL: return B_VULKAN;
     }
     return B_CPU;
@@ -869,4 +871,18 @@ void render_autoupdate(const cfg *c, const char *prefix, sbuf *out)
     sb_addf(out, "CINDER_ENV=%s/cinder.env\nSTATE_DIR=%s/update-state\n", prefix, prefix);
     kv(out, "HEALTH_TIMEOUT", "90");
     kv(out, "EXCLUDES", "\"data/ ui/ logs/ *.env .env cinder.env* persona.md appearance.md look.txt desktop_apps.json libdave.so libopus.so libsodium.so\"");
+    char parts[64] = "bot ui", svc[128];
+    if (cfg_on(c, F_BROWSER)) strcat(parts, " browser");
+    if (uses_shims(c)) strcat(parts, " shims");
+    sb_addf(out, "PARTS=\"%s\"\n", parts);
+    kv(out, "UI_REPO", "cinderai/cinder-ui");
+    kv(out, "UI_CHANNEL", channel_name(channel_of(c, CP_UI)));
+    sb_addf(out, "UI_DIR=%s/app\nUI_KEEP_FILE=%s/update-ui-keep.txt\n", prefix, prefix);
+    kv(out, "BROWSER_REPO", "cinderai/cinder-browser");
+    kv(out, "BROWSER_CHANNEL", channel_name(channel_of(c, CP_BROWSER)));
+    kv(out, "BROWSER_ASSET", "cinder-browser.zip");
+    sb_addf(out, "BROWSER_DIR=%s/browser\n", prefix);
+    kv(out, "SHIMS_REPO", "cinderai/cinder-installer");
+    kv(out, "SHIMS_CHANNEL", channel_name(channel_of(c, CP_INSTALLER)));
+    sb_addf(out, "SHIMS_DIR=%s/shims\nSHIM_SERVICES=\"%s\"\n", prefix, shim_services(c, svc, sizeof(svc)));
 }

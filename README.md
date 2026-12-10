@@ -51,7 +51,7 @@ The machine check picks a profile from `lspci`, `rocminfo`, `vulkaninfo` and `nv
 
 | part | NVIDIA | AMD | Intel | No GPU |
 |---|---|---|---|---|
-| chat and vision (Ollama) | CUDA, fast. Default Qwen3 8B | ROCm when AMD's ROCm driver is installed (`rocminfo` works), Vulkan otherwise. Model sized to the VRAM | Vulkan (`OLLAMA_VULKAN=1`). Model sized to the RAM, iGPUs share it | CPU. Qwen3 4B with 8 GB of RAM or more, 1.7B below that. 10 s to a minute per reply |
+| chat and vision (Ollama) | CUDA, fast. Default Qwen3 8B | ROCm when it is installed or the installer installs it (see below), Vulkan otherwise. Model sized to the VRAM | Vulkan (`OLLAMA_VULKAN=1`). Model sized to the RAM, iGPUs share it | CPU. Qwen3 4B with 8 GB of RAM or more, 1.7B below that. 10 s to a minute per reply |
 | speech to text | faster-whisper on CUDA (Cinder's own service) | whisper.cpp on Vulkan, near instant | whisper.cpp on Vulkan | faster-whisper int8 on the CPU, a second or two per sentence |
 | voice | Piper on the CPU | Piper | Piper | Piper |
 | pictures | Cinder's own picture server on CUDA, with her look references. Animagine XL | stable-diffusion.cpp on ROCm or Vulkan. Animagine XL with 8 GB of VRAM, SDXL Turbo with 5 GB, SD Turbo below | stable-diffusion.cpp on Vulkan, SD Turbo by default | stable-diffusion.cpp on the CPU with SD Turbo, about a minute per picture |
@@ -63,6 +63,19 @@ How it works off NVIDIA:
 - **Ollama:** the installer writes a drop-in that picks the backend (`OLLAMA_VULKAN=1` for Vulkan, GPU libraries switched off for CPU) and puts the `ollama` user in the `render` and `video` groups. ROCm itself has to come from AMD's `amdgpu-install`. The installer does not install it, and without it AMD cards use Vulkan.
 - **torch** comes from the CPU wheel index unless a part runs on CUDA.
 - **Timeouts:** the CPU and Vulkan profiles give her longer timeouts (`LLM_TIMEOUT`). On the CPU she also gets a smaller context.
+
+**ROCm on AMD cards.** On an AMD card without ROCm, the Target step offers **Install AMD's ROCm for this card**. It is ticked when the card is on ROCm's supported list and the distro has an install route, and it always asks you to confirm.
+- **Card check:** the installer reads the chip from `rocminfo` when ROCm is there, otherwise from the lspci name (Navi 31 is gfx1100, for example).
+- **Supported list:** gfx908, gfx90a, gfx942, gfx950, gfx1030, gfx1100, gfx1101, gfx1102, gfx1151, gfx1200 and gfx1201. It lives in `src/hw.c`. Older or smaller cards (RX 6600, RX 5000, most iGPUs) stay on Vulkan by default. You can still tick the box, but it may not work.
+- **How it installs:**
+  - Ubuntu 22.04 and 24.04: AMD's `amdgpu-install` from repo.radeon.com (`--usecase=rocm --no-dkms`, which keeps your kernel driver).
+  - Debian 12 and 13: the same, using the Ubuntu 22.04 and 24.04 packages. This is best effort.
+  - RHEL, Rocky, Alma and Oracle 8, 9 and 10: AMD's `el` packages.
+  - SLES and openSUSE Leap 15 and 16: AMD's `sle` packages.
+  - Fedora and Arch: the distro's own ROCm packages.
+  - Other distros have no route and stay on Vulkan.
+- **After the install:** the service user and `ollama` join the `render` and `video` groups, and `rocminfo` has to show the card.
+- **If it fails:** when ROCm does not install, or `rocminfo` shows no GPU afterwards, the install carries on. Ollama gets a Vulkan drop-in instead, and stable-diffusion.cpp uses its Vulkan build. A reboot is sometimes needed before ROCm sees the card. Run the installer again after it.
 
 What really stays NVIDIA-only:
 - **Her look references and look LoRA for pictures.** The CUDA picture server uses IP-Adapter references and her look LoRA. The stable-diffusion.cpp shim accepts references but ignores them, so self portraits follow only her look text and drift more.
@@ -155,12 +168,15 @@ When a part is API only, the installer skips everything local for it: no Ollama,
 
 ### Auto-update
 
-The Channel step has **Auto-update the bot from this channel**. It is off by default. When you tick it:
+The Channel step has **Auto-update everything from these channels**. It is off by default. When you tick it:
 
 - `auto-update.env` gets `AUTO_UPDATE_ENABLED=1` and the bot's channel (`stable` follows `main`, `beta` and `dev` follow their branches). The installer also adds a `cinder-update.timer`, either a system or a user timer to match your services, that checks every 15 minutes, 30 minutes (the default), 1 hour or 3 hours.
-- When a new release of the bot lands, [`updater/cinder-update.sh`](updater/cinder-update.sh) checks its sha256. It then waits until she is idle: no voice call, no game holding the GPU, no training.
-- It swaps in the new build, restarts her, and rolls back by itself if she does not come back up within 90 seconds. A release that failed is skipped until a newer one comes out.
-- Only the bot is updated. `cinder.env`, her data, the models, her persona and the voice libraries (libdave, libopus, libsodium) are never touched. cinder-ui and the browser extension stay as they are, so run the installer again for those.
+- It updates every part that is installed, each on its own channel (per-part channels are honoured): the bot (its release asset, sha256 checked), cinder-ui (the channel's branch), the browser extension (its release) and the GPU shims (from this repo's branch, only when whisper.cpp or stable-diffusion.cpp are in use).
+- When something new lands, [`updater/cinder-update.sh`](updater/cinder-update.sh) downloads and checks every part first. Then it waits until she is idle: no voice call, no game holding the GPU, no training.
+- It snapshots every part it touches, swaps them in together, restarts her once and checks her health. If she is not back up within 90 seconds it rolls all of them back. A version that failed is skipped until a newer one comes out.
+- **Never overwritten:** `cinder.env`, her data, the models, the voice libraries (libdave, libopus, libsodium) and the bot's persona files.
+- **cinder-ui keeps** `data/`, env files, logs and venvs, plus anything listed in `update-ui-keep.txt` in the install folder, one path or pattern per line. If you put in your own persona, `persona.md` is listed there already. Add files you edited by hand.
+- `--status` shows each part's channel, current version and newest version.
 - Beta and dev builds can break, so turning auto-update on for them asks you to confirm.
 - `sh <install folder>/updater/cinder-update.sh --status` shows the channel, what is deployed and the newest release. `--dry-run` shows what it would do and changes nothing. Verify checks that the timer is active and that `--status` works.
 - With it off, the updater and its timer are still installed but switched off. Run the installer again to turn it on.
@@ -175,7 +191,7 @@ All four cinderai repos use the same branches: work goes feature branch -> PR in
   - The config is written only to a throwaway temp folder and shown on screen with the secrets hidden. The only other files it makes are the installer build in `build/`.
   - A TEST MODE banner stays up, and the last screen lists what a real run would have done.
   - Every command goes through one executor that refuses to start any process in test mode, and the unit tests check that with trap programs on the PATH.
-- `--gpu none|nvidia|amd|intel`, with `--test`, pretends the machine has that GPU (or none), so you can walk every profile.
+- `--gpu none|nvidia|amd|amd-norocm|intel`, with `--test`, pretends the machine has that GPU (or none), so you can walk every profile.
 - `--dry-run` checks the real machine (read only), then prints every install command into the log instead of running it.
 - `--text` gives you the text wizard even when there is a display. Colours follow `NO_COLOR`.
 - `--prebuilt` skips compiling and fetches the prebuilt installer from the latest release (or the newest beta or dev prerelease with `--channel`).

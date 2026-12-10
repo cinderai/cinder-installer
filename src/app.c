@@ -157,6 +157,7 @@ int app_probe(app *a, sbuf *out)
     cfg_set(&a->c, F_VRAM, num);
     cfg_set(&a->c, F_ROCM, a->h.rocm ? "1" : "0");
     cfg_set(&a->c, F_VULKAN, a->h.vulkan ? "1" : "0");
+    cfg_set(&a->c, F_ROCM_INSTALL, hw_profile(&a->h) == P_AMD && !a->h.rocm && a->h.rocm_card && rocm_distro(&a->h, num, sizeof(num)) ? "1" : "0");
     a->ex.sudo = !strcmp(a->h.sudo, "root") ? SUDO_ROOT : !strcmp(a->h.sudo, "nopass") ? SUDO_NOPASS : !strcmp(a->h.sudo, "pass") ? SUDO_PASS : SUDO_NONE;
     a->have_hw = 1;
     return 0;

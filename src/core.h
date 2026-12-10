@@ -30,7 +30,7 @@ enum {
     F_TARGET, F_HOST, F_PORT, F_USER, F_KEY, F_AUTH, F_SSH_PASS, F_SUDO_PASS,
     F_PREFIX, F_UNITS, F_SVC_USER,
     F_BOT, F_BOT_SRC, F_BOT_PATH, F_UI_SRC, F_UI_PATH, F_GH_TOKEN, F_DAVE, F_DAVE_PATH,
-    F_PROFILE, F_RAM, F_VRAM, F_ROCM, F_VULKAN, F_LLM_BE, F_STT_BE, F_IMG_BE,
+    F_PROFILE, F_RAM, F_VRAM, F_ROCM, F_VULKAN, F_ROCM_INSTALL, F_LLM_BE, F_STT_BE, F_IMG_BE,
     F_OLLAMA, F_STT, F_TTS, F_IMAGE, F_BROWSER, F_DESKTOP, F_VNC, F_SUDOERS,
     F_M_CHAT_MODE, F_M_CHAT, F_M_VISION_MODE, F_M_VISION, F_M_STT_MODE, F_M_STT, F_M_TTS_MODE, F_M_TTS, F_M_IMAGE_MODE, F_M_IMAGE,
     F_DISCORD_TOKEN, F_OWNER_ID, F_GUILD_ID, F_BOT_NAME, F_PERSONA,
@@ -111,6 +111,8 @@ void channel_set_installer(cfg *c, int ch);
 void channel_summary(const cfg *c, sbuf *out);
 int channel_warning(const cfg *c, char *out, size_t cap);
 void render_autoupdate(const cfg *c, const char *prefix, sbuf *out);
+int uses_shims(const cfg *c);
+const char *shim_services(const cfg *c, char *out, size_t cap);
 int au_minutes(const cfg *c);
 void render_update_units(const cfg *c, const char *prefix, sbuf *service, sbuf *timer);
 const char *cfg_run_user(const cfg *c);
@@ -190,7 +192,8 @@ int model_enabled(const cfg *c, int kind);
 typedef struct {
     char os[96], id[32], pm[16], arch[32], cpu[128], gpu[128], python[16], user[64], sudo[16], systemd[8], home[256], de[48], display[16], lan_ip[64], vendor[16];
     int xfce, xfce_running, dm, headless, rocm, vulkan;
-    char gfx[32], vk_name[128];
+    char gfx[32], vk_name[128], version_id[16], codename[32], amd_name[160];
+    int gfx_guessed, rocm_card;
     int cores, ram_mb, disk_mb, vram_mb, nvidia;
 } hw;
 
@@ -201,6 +204,9 @@ int fit_need(const cfg *c, const model_list *ml, int *vram_mb, int *disk_mb);
 const char *hw_fake(int gpu);
 int hw_profile(const hw *h);
 int parse_lspci(const char *text, char *vendor, size_t cap);
+const char *amd_gfx_from_name(const char *name);
+int rocm_supported(const char *gfx);
+const char *rocm_distro(const hw *h, char *repo, size_t cap);
 int parse_rocminfo(const char *text, char *gfx, size_t cap);
 int parse_vulkan(const char *text, char *name, size_t cap);
 extern const char *shim_dir;
@@ -272,6 +278,7 @@ int desk_state(const hw *h);
 const char *desk_text(const hw *h, char *out, size_t cap);
 int desk_blocked(const cfg *c, const hw *h);
 void xfce_task(const cfg *c, const hw *h, task *t);
+void rocm_task(const cfg *c, const hw *h, const char *prefix, const char *ru, task_list *out);
 const char *login_hint(const hw *h);
 void access_tasks(const cfg *c, const hw *h, const char *prefix, const char *run_user, task_list *out);
 void access_verify(const cfg *c, sbuf *script);
