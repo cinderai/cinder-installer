@@ -155,12 +155,15 @@ When a part is API only, the installer skips everything local for it: no Ollama,
 
 ### Auto-update
 
-The Channel step has **Auto-update the bot from this channel**. It is off by default. When you tick it:
+The Channel step has **Auto-update everything from these channels**. It is off by default. When you tick it:
 
 - `auto-update.env` gets `AUTO_UPDATE_ENABLED=1` and the bot's channel (`stable` follows `main`, `beta` and `dev` follow their branches). The installer also adds a `cinder-update.timer`, either a system or a user timer to match your services, that checks every 15 minutes, 30 minutes (the default), 1 hour or 3 hours.
-- When a new release of the bot lands, [`updater/cinder-update.sh`](updater/cinder-update.sh) checks its sha256. It then waits until she is idle: no voice call, no game holding the GPU, no training.
-- It swaps in the new build, restarts her, and rolls back by itself if she does not come back up within 90 seconds. A release that failed is skipped until a newer one comes out.
-- Only the bot is updated. `cinder.env`, her data, the models, her persona and the voice libraries (libdave, libopus, libsodium) are never touched. cinder-ui and the browser extension stay as they are, so run the installer again for those.
+- It updates every part that is installed, each on its own channel (per-part channels are honoured): the bot (its release asset, sha256 checked), cinder-ui (the channel's branch), the browser extension (its release) and the GPU shims (from this repo's branch, only when whisper.cpp or stable-diffusion.cpp are in use).
+- When something new lands, [`updater/cinder-update.sh`](updater/cinder-update.sh) downloads and checks every part first. Then it waits until she is idle: no voice call, no game holding the GPU, no training.
+- It snapshots every part it touches, swaps them in together, restarts her once and checks her health. If she is not back up within 90 seconds it rolls all of them back. A version that failed is skipped until a newer one comes out.
+- **Never overwritten:** `cinder.env`, her data, the models, the voice libraries (libdave, libopus, libsodium) and the bot's persona files.
+- **cinder-ui keeps** `data/`, env files, logs and venvs, plus anything listed in `update-ui-keep.txt` in the install folder, one path or pattern per line. If you put in your own persona, `persona.md` is listed there already. Add files you edited by hand.
+- `--status` shows each part's channel, current version and newest version.
 - Beta and dev builds can break, so turning auto-update on for them asks you to confirm.
 - `sh <install folder>/updater/cinder-update.sh --status` shows the channel, what is deployed and the newest release. `--dry-run` shows what it would do and changes nothing. Verify checks that the timer is active and that `--status` works.
 - With it off, the updater and its timer are still installed but switched off. Run the installer again to turn it on.

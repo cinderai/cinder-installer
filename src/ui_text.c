@@ -510,7 +510,7 @@ static int step_channel(app *a)
             if (y < 0) return QUIT;
             if (!y) cfg_set(&a->c, F_AUTO_UPDATE, "0");
         }
-        if (cfg_on(&a->c, F_AUTO_UPDATE)) printf("Auto-update: on, every %d minutes, follows %s. Only the bot is updated.\n", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
+        if (cfg_on(&a->c, F_AUTO_UPDATE)) printf("Auto-update: on, every %d minutes, follows %s. Every installed part is updated together.\n", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
     }
     return 0;
 }
@@ -611,7 +611,7 @@ static void done_screen(app *a)
         printf("Next steps:\n  - in the developer portal turn on the Message Content and Server Members intents\n  - say hi to her in your server\n");
         if (cfg_on(&a->c, F_BROWSER)) printf("  - Brave: brave://extensions > Developer mode > Load unpacked > the browser folder in the install folder, the bridge token is CINDER_BRIDGE_TOKEN in cinder.env\n");
         if (cfg_cpu(&a->c)) printf("  - CPU only: her first reply after a while takes longer while the model loads\n");
-        if (cfg_on(&a->c, F_AUTO_UPDATE)) printf("  - auto-update is on: every %d minutes it looks for a new %s release of the bot (sh <install folder>/updater/cinder-update.sh --status shows what it sees)\n", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
+        if (cfg_on(&a->c, F_AUTO_UPDATE)) printf("  - auto-update is on: every %d minutes it looks for new versions of every part, the bot on %s (sh <install folder>/updater/cinder-update.sh --status shows what it sees)\n", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
         else printf("  - auto-update is off. Run the installer again and tick it on the Channel step to turn it on (channel %s)\n", channel_name(channel_of(&a->c, CP_BOT)));
     }
     if (channel_of(&a->c, CP_INSTALLER) != CH_STABLE) printf("Installer channel: %s, sh install.sh --prebuilt --channel %s fetches that build next time.\n", channel_label(channel_of(&a->c, CP_INSTALLER)), channel_name(channel_of(&a->c, CP_INSTALLER)));

@@ -111,6 +111,8 @@ void channel_set_installer(cfg *c, int ch);
 void channel_summary(const cfg *c, sbuf *out);
 int channel_warning(const cfg *c, char *out, size_t cap);
 void render_autoupdate(const cfg *c, const char *prefix, sbuf *out);
+int uses_shims(const cfg *c);
+const char *shim_services(const cfg *c, char *out, size_t cap);
 int au_minutes(const cfg *c);
 void render_update_units(const cfg *c, const char *prefix, sbuf *service, sbuf *timer);
 const char *cfg_run_user(const cfg *c);

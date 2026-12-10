@@ -95,6 +95,14 @@ static const gpupkg *find_gpupkg(const char *pm)
 
 static int stt_cpp(const cfg *c) { return local_on(c, MK_STT) && (be_stt(c) == B_VULKAN || be_stt(c) == B_ROCM); }
 static int img_cpp(const cfg *c) { return local_on(c, MK_IMAGE) && be_img(c) != B_CUDA; }
+int uses_shims(const cfg *c) { return stt_cpp(c) || img_cpp(c); }
+
+const char *shim_services(const cfg *c, char *out, size_t cap)
+{
+    snprintf(out, cap, "%s%s%s", stt_cpp(c) ? "cinder-whispercpp cinder-whisper" : "", stt_cpp(c) && img_cpp(c) ? " " : "", img_cpp(c) ? "cinder-image" : "");
+    return out;
+}
+
 static int needs_venv(const cfg *c) { return (local_on(c, MK_STT) && !stt_cpp(c)) || local_on(c, MK_TTS) || (local_on(c, MK_IMAGE) && !img_cpp(c)); }
 static int uses_vulkan(const cfg *c)
 {
@@ -302,7 +310,7 @@ static void updater_task(const cfg *c, const char *prefix, const char *ru, task_
     else
         sb_add(&t->script, "$SC disable --now cinder-update.timer >/dev/null 2>&1 || true\nsay \"auto-update is installed but off (turn it on by running the installer again)\"\n");
     sb_addf(&t->script, "CINDER_UPDATE_ENV=\"$P/auto-update.env\" sh \"$P/updater/cinder-update.sh\" --status || echo \"note: the updater could not read the %s releases yet\"\n", channel_name(channel_of(c, CP_BOT)));
-    if (on) doesf(t, "turn on the auto-update timer: every %d minutes it looks for a new %s release of the bot, waits until she is idle, restarts her and rolls back if she does not come up", au_minutes(c), channel_name(channel_of(c, CP_BOT)));
+    if (on) doesf(t, "turn on the auto-update timer: every %d minutes it looks for new versions of every installed part (the bot on %s), waits until she is idle, restarts her and rolls back if she does not come up", au_minutes(c), channel_name(channel_of(c, CP_BOT)));
     else doesf(t, "install the updater with its timer switched off%s", "");
 }
 
@@ -734,6 +742,8 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
         sb_add(&t->script, "ln -sf ../cinder.env \"$P/app/cinder.env\"\nsay \"wrote $P/cinder.env (mode 600)\"\n");
         sb_clear(&env);
         render_autoupdate(c, prefix, &env);
+        sb_add(&t->script, "touch \"$P/update-ui-keep.txt\"\nif [ -f \"$P/app/persona.md.orig\" ] && ! grep -qx 'persona.md' \"$P/update-ui-keep.txt\"; then echo persona.md >> \"$P/update-ui-keep.txt\"; fi\n");
+        own(&t->script, c, "\"$P/update-ui-keep.txt\"");
         sb_add(&t->script, "cat > \"$P/auto-update.env\" <<'CINDER_AU_END'\n");
         sb_add(&t->script, env.s);
         sb_add(&t->script, "CINDER_AU_END\nchmod 600 \"$P/auto-update.env\"\n");

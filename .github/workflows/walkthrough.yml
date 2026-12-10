@@ -67,10 +67,13 @@ jobs:
         run: |
           sh install.sh --build-only
           (for i in $(seq 36); do printf '\n'; done; printf '3\n\ny\n2\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu nvidia > au.txt
-          grep -q "Auto-update: on, every 30 minutes, follows dev" au.txt
+          grep -q "Auto-update: on, every 30 minutes, follows dev. Every installed part" au.txt
           grep -q "enable --now cinder-update.timer" au.txt
           grep -q "AUTO_UPDATE_ENABLED=1" au.txt
           grep -q "OnUnitActiveSec=30min" au.txt
+          grep -q 'PARTS="bot ui"' au.txt
+          grep -q "UI_CHANNEL=dev" au.txt
+          grep -q "update-ui-keep.txt" au.txt
           grep -q "TEST MODE: nothing was changed" au.txt
       - name: API provider path, test mode
         if: matrix.shell == 'sh'

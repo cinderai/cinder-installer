@@ -626,7 +626,7 @@ static void step_done(gui *s)
         dimtext(s, "1. In the Discord developer portal, Bot page: turn on the Message Content and Server Members intents.\n2. Invite her with the link above.\n3. Say hi to her in your server.");
         if (cfg_on(&a->c, F_BROWSER)) dimtext(s, "4. Brave: brave://extensions, turn on Developer mode, Load unpacked, pick the browser folder in the install folder. The bridge token is CINDER_BRIDGE_TOKEN in cinder.env.");
         char t[300];
-        if (cfg_on(&a->c, F_AUTO_UPDATE)) snprintf(t, sizeof(t), "Auto-update is on: every %d minutes it looks for a new %s release of the bot. sh <install folder>/updater/cinder-update.sh --status shows what it sees.", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
+        if (cfg_on(&a->c, F_AUTO_UPDATE)) snprintf(t, sizeof(t), "Auto-update is on: every %d minutes it looks for new versions of every part (bot on %s). sh <install folder>/updater/cinder-update.sh --status shows what it sees.", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
         else snprintf(t, sizeof(t), "Auto-update is off. Run the installer again and tick it on the Channel step to turn it on (channel %s).", channel_name(channel_of(&a->c, CP_BOT)));
         dimtext(s, t);
     }
