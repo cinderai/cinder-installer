@@ -1292,6 +1292,32 @@ static void test_auto_update(void)
                 tasks_free(&tl);
                 sb_free(&env), sb_free(&svc), sb_free(&tim);
             }
+    {
+        cfg c;
+        cfg_defaults(&c);
+        sbuf env = {0};
+        render_autoupdate(&c, "/srv/cinder", &env);
+        CHECK(has(env.s, "PARTS=\"bot ui\"\n") && has(env.s, "UI_DIR=/srv/cinder/app\n") && has(env.s, "UI_KEEP_FILE=/srv/cinder/update-ui-keep.txt\n") && has(env.s, "SHIM_SERVICES=\"\"\n"));
+        sb_clear(&env);
+        cfg_set(&c, F_BROWSER, "1");
+        cfg_set(&c, F_PROFILE, "2");
+        cfg_set(&c, F_CH_SAME, "0");
+        channel_set_global(&c, CH_BETA);
+        cfg_set(&c, F_CH_UI, "1");
+        cfg_set(&c, F_CH_BROWSER, "3");
+        render_autoupdate(&c, "/srv/cinder", &env);
+        CHECK(has(env.s, "PARTS=\"bot ui browser shims\"\n") && has(env.s, "SHIM_SERVICES=\"cinder-whispercpp cinder-whisper cinder-image\"\n"));
+        CHECK(has(env.s, "\nCHANNEL=beta\n") && has(env.s, "UI_CHANNEL=stable\n") && has(env.s, "BROWSER_CHANNEL=dev\n") && has(env.s, "BROWSER_DIR=/srv/cinder/browser\n") && has(env.s, "SHIMS_DIR=/srv/cinder/shims\n"));
+        sb_free(&env);
+        hw ha;
+        hw_parse(hw_fake(2), &ha);
+        cfg_set(&c, F_DISCORD_TOKEN, TOKEN);
+        task_list tl;
+        tasks_build(&c, &ha, &ml, &tl);
+        int ci = task_has(&tl, "config");
+        CHECK(ci >= 0 && has(tl.t[ci].script.s, "update-ui-keep.txt") && has(tl.t[ci].script.s, "persona.md.orig") && has(tl.t[ci].script.s, "PARTS=\"bot ui browser shims\""));
+        tasks_free(&tl);
+    }
     cfg c;
     cfg_defaults(&c);
     cfg_set(&c, F_BOT, "0");
