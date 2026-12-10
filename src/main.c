@@ -26,7 +26,7 @@ static void usage(void)
            "  --text        text wizard even when there is a display\n"
            "  --fresh       ignore answers saved from an earlier run\n"
            "  --models F    use another preset file instead of models.json\n"
-           "  --gpu none|nvidia|amd|intel  with --test: pretend the machine has that GPU (or none)\n"
+           "  --gpu none|nvidia|amd|amd-norocm|intel  with --test: pretend the machine has that GPU (or none)\n"
            "  --channel stable|beta|dev  release channel to start with (beta and dev are prereleases)\n"
            "  --installer-channel stable|beta|dev  channel for the prebuilt installer, if it differs\n"
            "  --goto-step N open the window on step N (for screenshots, needs --test)\n",
@@ -91,7 +91,8 @@ int main(int argc, char **argv)
             else if (!strcmp(g, "nvidia")) gpu = 1;
             else if (!strcmp(g, "amd")) gpu = 2;
             else if (!strcmp(g, "intel")) gpu = 3;
-            else return fprintf(stderr, "--gpu takes none, nvidia, amd or intel\n"), 2;
+            else if (!strcmp(g, "amd-norocm")) gpu = 4;
+            else return fprintf(stderr, "--gpu takes none, nvidia, amd, amd-norocm or intel\n"), 2;
         }
         else if (!strcmp(s, "--version")) return printf("%s\n", APP_VERSION), 0;
         else if (!strcmp(s, "-h") || !strcmp(s, "--help")) return usage(), 0;

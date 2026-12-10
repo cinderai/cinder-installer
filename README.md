@@ -51,7 +51,7 @@ The machine check picks a profile from `lspci`, `rocminfo`, `vulkaninfo` and `nv
 
 | part | NVIDIA | AMD | Intel | No GPU |
 |---|---|---|---|---|
-| chat and vision (Ollama) | CUDA, fast. Default Qwen3 8B | ROCm when AMD's ROCm driver is installed (`rocminfo` works), Vulkan otherwise. Model sized to the VRAM | Vulkan (`OLLAMA_VULKAN=1`). Model sized to the RAM, iGPUs share it | CPU. Qwen3 4B with 8 GB of RAM or more, 1.7B below that. 10 s to a minute per reply |
+| chat and vision (Ollama) | CUDA, fast. Default Qwen3 8B | ROCm when it is installed or the installer installs it (see below), Vulkan otherwise. Model sized to the VRAM | Vulkan (`OLLAMA_VULKAN=1`). Model sized to the RAM, iGPUs share it | CPU. Qwen3 4B with 8 GB of RAM or more, 1.7B below that. 10 s to a minute per reply |
 | speech to text | faster-whisper on CUDA (Cinder's own service) | whisper.cpp on Vulkan, near instant | whisper.cpp on Vulkan | faster-whisper int8 on the CPU, a second or two per sentence |
 | voice | Piper on the CPU | Piper | Piper | Piper |
 | pictures | Cinder's own picture server on CUDA, with her look references. Animagine XL | stable-diffusion.cpp on ROCm or Vulkan. Animagine XL with 8 GB of VRAM, SDXL Turbo with 5 GB, SD Turbo below | stable-diffusion.cpp on Vulkan, SD Turbo by default | stable-diffusion.cpp on the CPU with SD Turbo, about a minute per picture |
@@ -63,6 +63,19 @@ How it works off NVIDIA:
 - **Ollama:** the installer writes a drop-in that picks the backend (`OLLAMA_VULKAN=1` for Vulkan, GPU libraries switched off for CPU) and puts the `ollama` user in the `render` and `video` groups. ROCm itself has to come from AMD's `amdgpu-install`. The installer does not install it, and without it AMD cards use Vulkan.
 - **torch** comes from the CPU wheel index unless a part runs on CUDA.
 - **Timeouts:** the CPU and Vulkan profiles give her longer timeouts (`LLM_TIMEOUT`). On the CPU she also gets a smaller context.
+
+**ROCm on AMD cards.** On an AMD card without ROCm, the Target step offers **Install AMD's ROCm for this card**. It is ticked when the card is on ROCm's supported list and the distro has an install route, and it always asks you to confirm.
+- **Card check:** the installer reads the chip from `rocminfo` when ROCm is there, otherwise from the lspci name (Navi 31 is gfx1100, for example).
+- **Supported list:** gfx908, gfx90a, gfx942, gfx950, gfx1030, gfx1100, gfx1101, gfx1102, gfx1151, gfx1200 and gfx1201. It lives in `src/hw.c`. Older or smaller cards (RX 6600, RX 5000, most iGPUs) stay on Vulkan by default. You can still tick the box, but it may not work.
+- **How it installs:**
+  - Ubuntu 22.04 and 24.04: AMD's `amdgpu-install` from repo.radeon.com (`--usecase=rocm --no-dkms`, which keeps your kernel driver).
+  - Debian 12 and 13: the same, using the Ubuntu 22.04 and 24.04 packages. This is best effort.
+  - RHEL, Rocky, Alma and Oracle 8, 9 and 10: AMD's `el` packages.
+  - SLES and openSUSE Leap 15 and 16: AMD's `sle` packages.
+  - Fedora and Arch: the distro's own ROCm packages.
+  - Other distros have no route and stay on Vulkan.
+- **After the install:** the service user and `ollama` join the `render` and `video` groups, and `rocminfo` has to show the card.
+- **If it fails:** when ROCm does not install, or `rocminfo` shows no GPU afterwards, the install carries on. Ollama gets a Vulkan drop-in instead, and stable-diffusion.cpp uses its Vulkan build. A reboot is sometimes needed before ROCm sees the card. Run the installer again after it.
 
 What really stays NVIDIA-only:
 - **Her look references and look LoRA for pictures.** The CUDA picture server uses IP-Adapter references and her look LoRA. The stable-diffusion.cpp shim accepts references but ignores them, so self portraits follow only her look text and drift more.
@@ -178,7 +191,7 @@ All four cinderai repos use the same branches: work goes feature branch -> PR in
   - The config is written only to a throwaway temp folder and shown on screen with the secrets hidden. The only other files it makes are the installer build in `build/`.
   - A TEST MODE banner stays up, and the last screen lists what a real run would have done.
   - Every command goes through one executor that refuses to start any process in test mode, and the unit tests check that with trap programs on the PATH.
-- `--gpu none|nvidia|amd|intel`, with `--test`, pretends the machine has that GPU (or none), so you can walk every profile.
+- `--gpu none|nvidia|amd|amd-norocm|intel`, with `--test`, pretends the machine has that GPU (or none), so you can walk every profile.
 - `--dry-run` checks the real machine (read only), then prints every install command into the log instead of running it.
 - `--text` gives you the text wizard even when there is a display. Colours follow `NO_COLOR`.
 - `--prebuilt` skips compiling and fetches the prebuilt installer from the latest release (or the newest beta or dev prerelease with `--channel`).

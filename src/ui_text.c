@@ -128,7 +128,7 @@ static int ask_step_fields(app *a, int step)
     printf("\n%sType ? for help on a question, < to go back a step, q to quit.%s\n", DIM, OFF);
     for (int f = 0; f < F_COUNT; f++) {
         if (FIELDS[f].step != step || !field_shown(&a->c, f)) continue;
-        if (step == S_TARGET && (f == F_SUDO_PASS || f == F_PROFILE || f == F_LLM_BE || f == F_STT_BE || f == F_IMG_BE)) continue;
+        if (step == S_TARGET && (f == F_SUDO_PASS || f == F_PROFILE || f == F_LLM_BE || f == F_STT_BE || f == F_IMG_BE || f == F_ROCM_INSTALL)) continue;
         if (FIELDS[f].help[0] == 0) continue;
         int r = ask_field(a, f);
         if (r) return r;
@@ -242,6 +242,17 @@ static int step_target(app *a)
     print_hw(a);
     r = ask_field(a, F_PROFILE);
     if (r) return r;
+    if (field_shown(&a->c, F_ROCM_INSTALL)) {
+        hw *h = &a->h;
+        printf("\n%sAMD card:%s %s, chip %s%s. %s\n", RED, OFF, h->amd_name[0] ? h->amd_name : "unknown", h->gfx[0] ? h->gfx : "unknown", h->gfx_guessed ? " (from its name)" : "", h->rocm_card ? "It is on ROCm's supported list." : "It is not on ROCm's supported list, Vulkan is the safe choice.");
+        if ((r = ask_field(a, F_ROCM_INSTALL))) return r;
+        if (cfg_on(&a->c, F_ROCM_INSTALL)) {
+            printf("  %s%s%s\n", DIM, FIELDS[F_ROCM_INSTALL].help, OFF);
+            int y2 = yes("  Install ROCm (several GB, needs sudo, falls back to Vulkan if it fails)?", 0);
+            if (y2 < 0) return QUIT;
+            if (!y2) cfg_set(&a->c, F_ROCM_INSTALL, "0");
+        }
+    }
     print_backends(a);
     int y = yes("Change where the parts run?", 0);
     if (y < 0) return QUIT;

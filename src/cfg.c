@@ -50,6 +50,7 @@ static int cf_api(const cfg *c) { return tunnel(c) && (cfg_int(c, F_CF_METHOD) =
 static int cf_name(const cfg *c) { return tunnel(c) && cfg_int(c, F_CF_METHOD) != CF_TOKEN; }
 static int cf_zone(const cfg *c) { return tunnel(c) && cfg_int(c, F_CF_METHOD) == CF_API; }
 static int hidden(const cfg *c) { return 0; }
+static int amd_profile(const cfg *c) { return cfg_int(c, F_PROFILE) == P_AMD && !cfg_on(c, F_ROCM); }
 static int au_shown(const cfg *c) { return cfg_on(c, F_BOT); }
 static int au_on(const cfg *c) { return cfg_on(c, F_BOT) && cfg_on(c, F_AUTO_UPDATE); }
 static int ch_split(const cfg *c) { return !cfg_on(c, F_CH_SAME); }
@@ -76,6 +77,7 @@ const field FIELDS[F_COUNT] = {
     [F_VRAM] = {"vram", "VRAM", "", "0", K_INT, S_TARGET, NULL, hidden},
     [F_ROCM] = {"rocm", "ROCm found", "", "0", K_BOOL, S_TARGET, NULL, hidden},
     [F_VULKAN] = {"vulkan", "Vulkan found", "", "0", K_BOOL, S_TARGET, NULL, hidden},
+    [F_ROCM_INSTALL] = {"rocm_install", "Install AMD's ROCm for this card", "ROCm is AMD's compute stack. With it, chat, vision and pictures run on the card through ROCm, which is usually faster than Vulkan. The installer uses AMD's amdgpu-install on Ubuntu, Debian, RHEL and SUSE, or the distro packages on Fedora and Arch. It does not replace your kernel driver (no DKMS), but it is a big download (several GB). If the card is not supported or the install fails, everything stays on Vulkan.", "0", K_BOOL, S_TARGET, NULL, amd_profile},
     [F_LLM_BE] = {"llm_be", "Chat and vision run on", "Automatic picks CUDA on NVIDIA, ROCm on AMD cards that have the ROCm driver, Vulkan on other AMD and Intel GPUs, and the CPU otherwise.", "0", K_CHOICE, S_TARGET, "Automatic|CUDA|ROCm|Vulkan|CPU", NULL},
     [F_STT_BE] = {"stt_be", "Speech to text runs on", "Automatic: faster-whisper on CUDA for NVIDIA, whisper.cpp on Vulkan for AMD and Intel, faster-whisper int8 on the CPU otherwise.", "0", K_CHOICE, S_TARGET, "Automatic|GPU|CPU", NULL},
     [F_IMG_BE] = {"img_be", "Pictures run on", "Automatic: Cinder's own picture server on CUDA for NVIDIA, stable-diffusion.cpp on ROCm or Vulkan for AMD and Intel, stable-diffusion.cpp on the CPU otherwise.", "0", K_CHOICE, S_TARGET, "Automatic|GPU|CPU", NULL},
@@ -184,7 +186,7 @@ static int gpu_be(const cfg *c)
 {
     switch (cfg_int(c, F_PROFILE)) {
     case P_NVIDIA: return B_CUDA;
-    case P_AMD: return cfg_on(c, F_ROCM) ? B_ROCM : B_VULKAN;
+    case P_AMD: return cfg_on(c, F_ROCM) || cfg_on(c, F_ROCM_INSTALL) ? B_ROCM : B_VULKAN;
     case P_INTEL: return B_VULKAN;
     }
     return B_CPU;
