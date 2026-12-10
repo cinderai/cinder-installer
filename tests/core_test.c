@@ -1333,6 +1333,103 @@ static void test_auto_update(void)
     models_free(&ml);
 }
 
+static void test_rocm(void)
+{
+    CHECK(!strcmp(amd_gfx_from_name("03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M] (rev c8)"), "gfx1100"));
+    CHECK(!strcmp(amd_gfx_from_name("Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]"), "gfx1201"));
+    CHECK(!strcmp(amd_gfx_from_name("Navi 23 [Radeon RX 6600/6600 XT/6600M]"), "gfx1032"));
+    CHECK(!strcmp(amd_gfx_from_name("Phoenix1 [Radeon 740M / 760M / 780M]"), "gfx1103"));
+    CHECK(!strcmp(amd_gfx_from_name("Strix Halo [Radeon Graphics / Radeon 8050S / 8060S]"), "gfx1151"));
+    CHECK(!strcmp(amd_gfx_from_name("Aqua Vanjaram [Instinct MI300X]"), "gfx942"));
+    CHECK(!amd_gfx_from_name("Virtio 1.0 GPU")[0]);
+    CHECK(rocm_supported("gfx1100") && rocm_supported("gfx1201") && rocm_supported("gfx1030") && rocm_supported("gfx942") && rocm_supported("gfx1151"));
+    CHECK(!rocm_supported("gfx1032") && !rocm_supported("gfx1103") && !rocm_supported("gfx900") && !rocm_supported(""));
+
+    hw h;
+    CHECK(hw_parse(hw_fake(4), &h) == 0 && hw_profile(&h) == P_AMD && !h.rocm && !strcmp(h.gfx, "gfx1101") && h.gfx_guessed && h.rocm_card && has(h.amd_name, "Navi 32") && !strcmp(h.codename, "noble"));
+    CHECK(hw_parse(hw_fake(2), &h) == 0 && h.rocm && !strcmp(h.gfx, "gfx1030") && !h.gfx_guessed && h.rocm_card);
+    CHECK(hw_parse("os=x\npm=apt-get\nid=ubuntu debian\nnvidia=0\nsudo=root\n@@lspci\n03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 23 [Radeon RX 6600] (rev c7)\n@@rocminfo\n@@vulkan\n@@end\n", &h) == 0 && !strcmp(h.gfx, "gfx1032") && !h.rocm_card);
+
+    struct {
+        const char *probe, *kind, *repo;
+    } distros[] = {
+        {"id=ubuntu debian\nversion_id=24.04\ncodename=noble\n", "deb", "ubuntu/noble"},
+        {"id=ubuntu debian\nversion_id=22.04\ncodename=jammy\n", "deb", "ubuntu/jammy"},
+        {"id=ubuntu debian\nversion_id=20.04\ncodename=focal\n", NULL, ""},
+        {"id=debian \nversion_id=12\ncodename=bookworm\n", "deb", "ubuntu/jammy"},
+        {"id=debian \nversion_id=13\ncodename=trixie\n", "deb", "ubuntu/noble"},
+        {"id=rocky rhel centos fedora\nversion_id=9.6\n", "rpm", "el/9"},
+        {"id=almalinux rhel centos fedora\nversion_id=10.0\n", "rpm", "el/10"},
+        {"id=rhel fedora\nversion_id=8.10\n", "rpm", "el/8"},
+        {"id=sles \nversion_id=15.7\n", "suse", "sle/15"},
+        {"id=opensuse-leap suse opensuse\nversion_id=16.0\n", "suse", "sle/16"},
+        {"id=fedora \nversion_id=43\n", "fedora", ""},
+        {"id=arch \nversion_id=\n", "arch", ""},
+        {"id=alpine \nversion_id=3.22\n", NULL, ""},
+        {"id=void \nversion_id=\n", NULL, ""},
+    };
+    model_list ml;
+    char err[200];
+    models_load("models.json", &ml, err, sizeof(err));
+    for (size_t i = 0; i < sizeof(distros) / sizeof(distros[0]); i++) {
+        char text[600], repo[64];
+        snprintf(text, sizeof(text), "os=x\npm=apt-get\nnvidia=0\nsudo=root\n%s@@lspci\n03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XTX] (rev c8)\n@@rocminfo\n@@vulkan\n@@end\n", distros[i].probe);
+        CHECK(hw_parse(text, &h) == 0);
+        const char *kind = rocm_distro(&h, repo, sizeof(repo));
+        CHECK((kind == NULL) == (distros[i].kind == NULL));
+        if (kind && distros[i].kind) CHECK(!strcmp(kind, distros[i].kind) && !strcmp(repo, distros[i].repo));
+        cfg c;
+        cfg_defaults(&c);
+        cfg_set(&c, F_PROFILE, "2");
+        cfg_set(&c, F_ROCM_INSTALL, "1");
+        cfg_set(&c, F_DISCORD_TOKEN, TOKEN);
+        CHECK(be_llm(&c) == B_ROCM && be_img(&c) == B_ROCM);
+        task_list tl;
+        tasks_build(&c, &h, &ml, &tl);
+        int ri = task_has(&tl, "rocm"), fi = task_has(&tl, "folders");
+        CHECK(ri >= 0 && ri < fi && tl.t[ri].root);
+        if (ri >= 0) {
+            const char *s = tl.t[ri].script.s;
+            char nm[32];
+            snprintf(nm, sizeof(nm), "rocm%zu", i);
+            CHECK(write_and_check_sh(nm, s));
+            CHECK(has(s, "rocm_ok") && has(s, "fallback") && has(s, "rocm-failed") && has(s, "set +e"));
+            if (!kind) CHECK(has(s, "has no install route") && !has(s, "amdgpu-install -y"));
+            else CHECK(has(s, "usermod -aG render,video"));
+            if (kind && !strcmp(kind, "deb")) CHECK(has(s, "repo.radeon.com/amdgpu-install/latest/ubuntu/") && has(s, "apt-get install -y -q \"$S/$F\"") && has(s, "--usecase=rocm --no-dkms"));
+            if (kind && !strcmp(kind, "rpm")) CHECK(has(s, "latest/el/") && has(s, "dnf install -y \"$S/$F\"") && has(s, "noarch"));
+            if (kind && !strcmp(kind, "suse")) CHECK(has(s, "latest/sle/") && has(s, "zypper --non-interactive install"));
+            if (kind && !strcmp(kind, "fedora")) CHECK(has(s, "dnf install -y rocminfo rocm-hip") && !has(s, "repo.radeon.com"));
+            if (kind && !strcmp(kind, "arch")) CHECK(has(s, "pacman -Syu --needed --noconfirm rocm-hip-runtime rocminfo"));
+        }
+        int oi = task_has(&tl, "ollama"), si = task_has(&tl, "sd-cpp");
+        CHECK(oi >= 0 && has(tl.t[oi].script.s, "ROCM_OK") && has(tl.t[oi].script.s, "OLLAMA_VULKAN=1") && has(tl.t[oi].script.s, "Ollama uses Vulkan instead"));
+        CHECK(si >= 0 && has(tl.t[si].script.s, "rocm-10.1.0.zip") && has(tl.t[si].script.s, "x86_64-vulkan.zip") && has(tl.t[si].script.s, "using the Vulkan build"));
+        if (oi >= 0) CHECK(write_and_check_sh("rocm-ollama", tl.t[oi].script.s));
+        if (si >= 0) CHECK(write_and_check_sh("rocm-sd", tl.t[si].script.s));
+        tasks_free(&tl);
+    }
+    cfg c;
+    cfg_defaults(&c);
+    cfg_set(&c, F_PROFILE, "2");
+    hw_parse(hw_fake(4), &h);
+    task_list tl;
+    tasks_build(&c, &h, &ml, &tl);
+    CHECK(task_has(&tl, "rocm") < 0 && be_llm(&c) == B_VULKAN);
+    tasks_free(&tl);
+    CHECK(field_shown(&c, F_ROCM_INSTALL));
+    cfg_set(&c, F_ROCM, "1");
+    CHECK(!field_shown(&c, F_ROCM_INSTALL));
+    cfg_set(&c, F_ROCM, "0");
+    cfg_set(&c, F_PROFILE, "3");
+    cfg_set(&c, F_ROCM_INSTALL, "1");
+    CHECK(!field_shown(&c, F_ROCM_INSTALL) && be_llm(&c) == B_VULKAN);
+    tasks_build(&c, &h, &ml, &tl);
+    CHECK(task_has(&tl, "rocm") < 0);
+    tasks_free(&tl);
+    models_free(&ml);
+}
+
 static int tripped(const char *dir)
 {
     char p[800];
@@ -1471,6 +1568,22 @@ static void test_mode_guard(void)
         runner_free(&r);
         sb_free(&lines);
     }
+    a.fake_gpu = 4;
+    CHECK(app_probe(&a, &out) == 0 && cfg_int(&a.c, F_PROFILE) == P_AMD && cfg_on(&a.c, F_ROCM_INSTALL) && be_llm(&a.c) == B_ROCM);
+    {
+        runner r = {0};
+        runner_begin(&a, &r, 0);
+        sbuf lines = {0};
+        int guard = 0;
+        while (!r.finished && guard++ < 100000) {
+            runner_step(&a, &r, &lines);
+            if (r.j.fake.s) r.j.fake_ms = 0;
+            if (r.failed) break;
+        }
+        CHECK(r.finished && has(lines.s, "amdgpu-install") && has(lines.s, "ROCM_OK"));
+        runner_free(&r);
+        sb_free(&lines);
+    }
     sbuf up = {0};
     CHECK(ex_upload(&a.ex, "/etc/hostname", "/tmp/x", &up) == 0 && has(up.s, "[test]"));
     sb_free(&up);
@@ -1544,6 +1657,7 @@ int main(void)
     test_media_providers();
     test_brain_providers();
     test_auto_update();
+    test_rocm();
     test_mode_guard();
     char rm[800];
     snprintf(rm, sizeof(rm), "rm -rf '%s'", scratch);

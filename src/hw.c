@@ -13,6 +13,8 @@ static const char PROBE[] =
     "if [ -r /etc/os-release ]; then . /etc/os-release; fi\n"
     "echo \"os=${PRETTY_NAME:-unknown}\"\n"
     "echo \"id=${ID:-unknown} ${ID_LIKE:-}\"\n"
+    "echo \"version_id=${VERSION_ID:-}\"\n"
+    "echo \"codename=${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}\"\n"
     "pm=none\n"
     "for x in apt-get dnf pacman zypper apk xbps-install; do if command -v \"$x\" >/dev/null 2>&1; then pm=$x; break; fi; done\n"
     "echo \"pm=$pm\"\n"
@@ -93,7 +95,14 @@ static const char FAKE_INTEL[] =
     "@@rocminfo\n@@vulkan\n\tdeviceName         = Intel(R) Arc(tm) Graphics (MTL)\n\tdeviceType         = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU\n"
     "\tdeviceName         = llvmpipe (LLVM 19.1.7, 256 bits)\n\tdeviceType         = PHYSICAL_DEVICE_TYPE_CPU\n@@end\n";
 
-const char *hw_fake(int gpu) { return gpu == 1 ? FAKE_GPU : gpu == 2 ? FAKE_AMD : gpu == 3 ? FAKE_INTEL : FAKE_CPU; }
+static const char FAKE_AMD_NOROCM[] =
+    "os=Ubuntu 24.04 LTS (test mode, made up, AMD GPU without ROCm)\nid=ubuntu debian\nversion_id=24.04\ncodename=noble\npm=apt-get\narch=x86_64\ncpu=Example CPU 8 cores\ncores=8\nram_mb=32000\n"
+    "disk_mb=200000\ngpu=Example Radeon 16 GB\nvram_mb=0\nnvidia=0\npython=3.12\nuser=example\nhome=/home/example\nsudo=pass\nsystemd=1\n"
+    "xfce_running=0\nxfce=1\nde=XFCE\ndisplay=x11\ndm=1\nlan_ip=192.0.2.31\namd_vram_mb=16368\n"
+    "@@lspci\n03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 32 [Radeon RX 7700 XT / 7800 XT] (rev c8)\n"
+    "@@rocminfo\n@@vulkan\n\tdeviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU\n\tdeviceName         = AMD Radeon RX 7800 XT (RADV NAVI32)\n@@end\n";
+
+const char *hw_fake(int gpu) { return gpu == 1 ? FAKE_GPU : gpu == 2 ? FAKE_AMD : gpu == 3 ? FAKE_INTEL : gpu == 4 ? FAKE_AMD_NOROCM : FAKE_CPU; }
 
 int hw_profile(const hw *h)
 {
@@ -125,6 +134,57 @@ int parse_lspci(const char *text, char *vendor, size_t cap)
         p = nl ? nl + 1 : NULL;
     }
     return best;
+}
+
+static const struct {
+    const char *name, *gfx;
+} AMD_CHIPS[] = {
+    {"Navi 48", "gfx1201"}, {"Navi 44", "gfx1200"}, {"Navi 31", "gfx1100"}, {"Navi 32", "gfx1101"}, {"Navi 33", "gfx1102"},
+    {"Navi 21", "gfx1030"}, {"Navi 22", "gfx1031"}, {"Navi 23", "gfx1032"}, {"Navi 24", "gfx1034"}, {"Navi 10", "gfx1010"}, {"Navi 14", "gfx1012"},
+    {"Strix Halo", "gfx1151"}, {"Strix", "gfx1150"}, {"Phoenix", "gfx1103"}, {"Rembrandt", "gfx1035"}, {"Raphael", "gfx1036"},
+    {"Aqua Vanjaram", "gfx942"}, {"Aldebaran", "gfx90a"}, {"Arcturus", "gfx908"}, {"Vega 20", "gfx906"}, {"Vega 10", "gfx900"},
+};
+
+static const char *ROCM_GFX[] = {"gfx908", "gfx90a", "gfx942", "gfx950", "gfx1030", "gfx1100", "gfx1101", "gfx1102", "gfx1151", "gfx1200", "gfx1201"};
+
+const char *amd_gfx_from_name(const char *name)
+{
+    for (size_t i = 0; i < sizeof(AMD_CHIPS) / sizeof(AMD_CHIPS[0]); i++)
+        if (strcasestr(name, AMD_CHIPS[i].name)) return AMD_CHIPS[i].gfx;
+    return "";
+}
+
+int rocm_supported(const char *gfx)
+{
+    for (size_t i = 0; i < sizeof(ROCM_GFX) / sizeof(ROCM_GFX[0]); i++)
+        if (!strcmp(gfx, ROCM_GFX[i])) return 1;
+    return 0;
+}
+
+const char *rocm_distro(const hw *h, char *repo, size_t cap)
+{
+    const char *id = h->id;
+    int major = atoi(h->version_id);
+    repo[0] = 0;
+    if (strstr(id, "ubuntu") == id && (!strcmp(h->codename, "jammy") || !strcmp(h->codename, "noble"))) {
+        snprintf(repo, cap, "ubuntu/%s", h->codename);
+        return "deb";
+    }
+    if (strstr(id, "debian") == id && (major == 12 || major == 13)) {
+        snprintf(repo, cap, "ubuntu/%s", major == 12 ? "jammy" : "noble");
+        return "deb";
+    }
+    if ((strstr(id, "rhel") == id || strstr(id, "rocky") == id || strstr(id, "almalinux") == id || strstr(id, "centos") == id || strstr(id, "ol ") == id) && major >= 8 && major <= 10) {
+        snprintf(repo, cap, "el/%d", major);
+        return "rpm";
+    }
+    if ((strstr(id, "sles") == id || strstr(id, "opensuse-leap") == id) && (major == 15 || major == 16)) {
+        snprintf(repo, cap, "sle/%d", major);
+        return "suse";
+    }
+    if (strstr(id, "fedora") == id) return "fedora";
+    if (strstr(id, "arch") == id || strstr(id, "manjaro") == id || strstr(id, "endeavouros") == id) return "arch";
+    return NULL;
 }
 
 int parse_rocminfo(const char *text, char *gfx, size_t cap)
@@ -188,6 +248,21 @@ int hw_parse(const char *text, hw *h)
             if (ls && ro && vk) {
                 char vend[16];
                 if (parse_lspci(ls, vend, sizeof(vend))) snprintf(h->vendor, sizeof(h->vendor), "%s", vend);
+                const char *q = ls;
+                while (q && *q) {
+                    const char *nl = strchr(q, '\n');
+                    size_t n = nl ? (size_t)(nl - q) : strlen(q);
+                    char line[300];
+                    if (n >= sizeof(line)) n = sizeof(line) - 1;
+                    memcpy(line, q, n);
+                    line[n] = 0;
+                    if (strcasestr(line, "amd") || strcasestr(line, "ati technologies") || strcasestr(line, "radeon")) {
+                        const char *colon = strstr(line, ": ");
+                        snprintf(h->amd_name, sizeof(h->amd_name), "%s", colon ? colon + 2 : line);
+                        if (amd_gfx_from_name(line)[0]) break;
+                    }
+                    q = nl ? nl + 1 : NULL;
+                }
                 h->rocm = parse_rocminfo(ro, h->gfx, sizeof(h->gfx));
                 h->vulkan = parse_vulkan(vk, h->vk_name, sizeof(h->vk_name));
             }
@@ -222,6 +297,8 @@ int hw_parse(const char *text, hw *h)
             else if (!strcmp(k, "de")) put(h->de, sizeof(h->de), v);
             else if (!strcmp(k, "display")) put(h->display, sizeof(h->display), v);
             else if (!strcmp(k, "lan_ip")) put(h->lan_ip, sizeof(h->lan_ip), v);
+            else if (!strcmp(k, "version_id")) put(h->version_id, sizeof(h->version_id), v);
+            else if (!strcmp(k, "codename")) put(h->codename, sizeof(h->codename), v);
             else if (!strcmp(k, "vendor")) {
                 if (!h->vendor[0]) put(h->vendor, sizeof(h->vendor), v);
             } else if (!strcmp(k, "amd_vram_mb")) {
@@ -243,6 +320,11 @@ int hw_parse(const char *text, hw *h)
         p = nl ? nl + 1 : NULL;
     }
     h->headless = desk_state(h) == DESK_HEADLESS;
+    if (!h->gfx[0] && h->amd_name[0]) {
+        snprintf(h->gfx, sizeof(h->gfx), "%s", amd_gfx_from_name(h->amd_name));
+        h->gfx_guessed = h->gfx[0] != 0;
+    }
+    h->rocm_card = h->gfx[0] && rocm_supported(h->gfx);
     return got >= 5 && h->pm[0] ? 0 : -1;
 }
 
