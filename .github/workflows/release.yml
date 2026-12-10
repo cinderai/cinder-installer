@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main, beta, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["main", "beta", "dev"]'), github.ref_name)) || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      CHANNEL: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SHA }}
+      - name: Build and test
+        run: sh install.sh --check
+      - name: Pack
+        run: |
+          arch=$(uname -m)
+          mkdir -p dist
+          strip build/cinder-installer
+          tar -C build -czf "dist/cinder-installer-linux-$arch.tar.gz" cinder-installer
+          cd dist && sha256sum "cinder-installer-linux-$arch.tar.gz" > "cinder-installer-linux-$arch.tar.gz.sha256" && cat ./*.sha256
+      - name: Publish
+        run: |
+          notes="Prebuilt installer for x86_64 Linux. install.sh --prebuilt uses it when there is no C compiler."
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tag=$GITHUB_REF_NAME
+            kind=()
+          else
+            case "$CHANNEL" in
+              main) kind=(--latest) ;;
+              beta|dev) kind=(--prerelease --latest=false); notes="$notes Pick it with install.sh --prebuilt --channel $CHANNEL." ;;
+              *) echo "$CHANNEL is not a release channel"; exit 1 ;;
+            esac
+            tag="$CHANNEL-${SHA::7}"
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --target "$SHA" --title "cinder-installer $tag" --notes "$notes" "${kind[@]}"
+          fi
+      - name: Keep the newest 3 prereleases of this channel
+        if: github.event_name != 'push' && env.CHANNEL != 'main'
+        run: |
+          gh release list --limit 200 --json tagName,isPrerelease,createdAt \
+            --jq "[.[] | select(.isPrerelease and (.tagName | test(\"^${CHANNEL}-[0-9a-f]{7}\$\")))] | sort_by(.createdAt) | reverse | .[3:] | .[].tagName" |
+            while read -r old; do
+              echo "removing $old"
+              gh release delete "$old" --cleanup-tag -y
+            done

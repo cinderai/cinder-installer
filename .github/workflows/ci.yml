@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, beta, main]
+  pull_request:
+    branches: [dev, beta, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Shellcheck
+        run: |
+          command -v shellcheck >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q shellcheck; }
+          shellcheck -s sh install.sh
+          shellcheck .github/scripts/*.sh
+          shellcheck -s sh updater/cinder-update.sh
+      - name: Build and unit tests
+        run: sh install.sh --check
+      - name: Shim tests (real HTTP against stub backends)
+        run: python3 -m unittest discover -s shims -v
+      - name: Updater tests (stub GitHub, dashboard and systemctl)
+        run: python3 -m unittest discover -s updater -v
+      - name: Build with clang and warnings as errors
+        run: |
+          for f in src/util.c src/cfg.c src/models.c src/hw.c src/exec.c src/tasks.c src/access.c src/app.c src/ui_text.c src/ui_gui.c src/main.c tests/core_test.c; do
+            clang -std=c99 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -Ivendor -Isrc -fsyntax-only "$f"
+          done
+      - name: Text wizard in test mode, start to finish
+        run: |
+          (printf '\n\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text > walk.txt
+          grep -q "TEST MODE: nothing was changed" walk.txt
+      - name: Channel flags
+        run: |
+          if sh install.sh --build-only --channel nightly; then echo "a bad channel was accepted"; exit 1; fi
+          if ./build/cinder-installer --test --text --channel; then echo "--channel with no value was accepted"; exit 1; fi
+          (printf '\n\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --channel beta --installer-channel dev > beta.txt
+          grep -q "cinder: Beta (newest beta prerelease" beta.txt
+          grep -q "installer prebuilt: Dev" beta.txt
+          grep -q "CHANNEL=beta" beta.txt
+          grep -q "are not the stable release" beta.txt
+      - name: Window in test mode (goome test backend)
+        run: |
+          mkdir -p shots
+          GOOME_BACKEND=test GOOME_TEST_SCRIPT="end 40" GOOME_TEST_SHOTS=$PWD/shots ./build/cinder-installer --test --goto-step 8
+          test -n "$(ls shots)"
+
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Secrets and personal data
+        run: sh .github/scripts/scan.sh

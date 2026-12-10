@@ -1,0 +1,93 @@
+name: Walkthrough
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  walk:
+    name: walk (${{ matrix.shell }}, ${{ matrix.gpu }}, ${{ matrix.channel || 'stable' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [sh, dash, bash, zsh, fish]
+        gpu: [none, nvidia, amd, intel]
+        include:
+          - { shell: sh, gpu: none, channel: dev }
+          - { shell: dash, gpu: nvidia, channel: beta }
+          - { shell: bash, gpu: nvidia, channel: dev }
+          - { shell: zsh, gpu: none, channel: beta }
+          - { shell: fish, gpu: none, channel: dev }
+    env:
+      CHANNEL: ${{ matrix.channel || 'stable' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Shells
+        run: sudo apt-get update -q >/dev/null && sudo apt-get install -y -q zsh fish dash >/dev/null
+      - name: README command, test mode, text wizard
+        run: |
+          line=$(grep -m1 '^git clone https://github.com/cinderai/cinder-installer' README.md)
+          echo "$line"
+          local_line=$(printf '%s' "$line" | sed "s|https://github.com/cinderai/cinder-installer|file://$PWD|")
+          dir=$(mktemp -d)
+          cd "$dir"
+          (printf '\n\n'; yes '' | head -n 150) | env -u DISPLAY -u WAYLAND_DISPLAY ${{ matrix.shell }} -c "$local_line --test --text --gpu ${{ matrix.gpu }} --channel $CHANNEL" > out.txt 2>&1 || true
+          grep -q "TEST MODE: nothing was changed" out.txt || { cat out.txt; exit 1; }
+          case "${{ matrix.gpu }}" in
+            none) grep -q "WHISPER_DEVICE=cpu" out.txt; grep -q "whl/cpu" out.txt; grep -q "x86_64.zip" out.txt ;;
+            nvidia) grep -q "whl/cu126" out.txt; grep -q "image_server:app" out.txt ;;
+            amd) grep -q "GGML_VULKAN=ON" out.txt; grep -q "rocm-10.1.0" out.txt; grep -q "cinder_whisper_cpp.py" out.txt ;;
+            intel) grep -q "OLLAMA_VULKAN=1" out.txt; grep -q "x86_64-vulkan.zip" out.txt; grep -q "cinder_image_sdcpp.py" out.txt ;;
+          esac
+          cp out.txt "$RUNNER_TEMP/out.txt"
+      - name: Channel in the walk
+        run: |
+          cd "$RUNNER_TEMP"
+          grep -q "CHANNEL=$CHANNEL" out.txt
+          if [ "$CHANNEL" = stable ]; then
+            grep -q "cinder: Stable (main) (latest release)" out.txt
+            grep -q "download cinder-ui main from GitHub" out.txt
+            if grep -q "are not the stable release" out.txt; then echo "stable should not warn"; exit 1; fi
+          else
+            grep -q "are not the stable release" out.txt
+            grep -q "cinder: .* (newest $CHANNEL prerelease" out.txt
+            grep -q "download cinder-ui $CHANNEL from GitHub" out.txt
+            grep -q "download the newest $CHANNEL prerelease of cinder " out.txt
+          fi
+      - name: Auto-update on the dev channel, test mode
+        if: matrix.shell == 'sh' && matrix.gpu == 'nvidia'
+        run: |
+          sh install.sh --build-only
+          (for i in $(seq 36); do printf '\n'; done; printf '3\n\ny\n2\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu nvidia > au.txt
+          grep -q "Auto-update: on, every 30 minutes, follows dev" au.txt
+          grep -q "enable --now cinder-update.timer" au.txt
+          grep -q "AUTO_UPDATE_ENABLED=1" au.txt
+          grep -q "OnUnitActiveSec=30min" au.txt
+          grep -q "TEST MODE: nothing was changed" au.txt
+      - name: API provider path, test mode
+        if: matrix.shell == 'sh'
+        run: |
+          sh install.sh --build-only
+          (printf '\n\n\n'; for i in $(seq 14); do printf '\n'; done; printf '4\n1\n\n\ny\n\n4\n1\n\nn\n\n\n2\n1\n\n\nsk-test-example-key\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu ${{ matrix.gpu }} > api.txt
+          grep -q "API: Ollama on another machine" api.txt
+          grep -q "API: DeepSeek" api.txt
+          grep -q "OLLAMA_URL=http://192.0.2.30:11434" api.txt
+          if grep -q "sk-test-example-key" api.txt; then echo "key leaked"; exit 1; fi
+          if grep -q "^== Ollama$" api.txt; then echo "local Ollama should be skipped"; exit 1; fi
+          grep -q "TEST MODE: nothing was changed" api.txt
+      - name: Window in test mode, every step
+        run: |
+          sh install.sh --build-only
+          for n in 0 1 2 3 4 5 6 7 8 9 10; do
+            rm -rf shots && mkdir shots
+            GOOME_BACKEND=test GOOME_TEST_SCRIPT="end 30" GOOME_TEST_SHOTS=$PWD/shots ./build/cinder-installer --test --gpu ${{ matrix.gpu }} --channel $CHANNEL --goto-step $n > /dev/null
+            test -n "$(ls shots)"
+          done

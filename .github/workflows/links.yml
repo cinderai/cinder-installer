@@ -1,0 +1,33 @@
+name: Model links
+
+on:
+  schedule:
+    - cron: "41 5 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check download links (HEAD only)
+        id: check
+        run: |
+          set +e
+          python3 .github/scripts/links.py > report.md
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          cat report.md
+      - name: Open or update the issue
+        if: steps.check.outputs.code != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh issue list --state open --label broken-links --json number -q '.[0].number')
+          gh label create broken-links --color B60205 --description "a download link in models.json stopped working" 2>/dev/null || true
+          if [ -n "$n" ]; then gh issue comment "$n" --body-file report.md; else gh issue create --title "Broken download links" --label broken-links --body-file report.md; fi
+          exit 1
