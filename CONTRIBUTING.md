@@ -1,7 +1,5 @@
 # Contributing
 
-Thanks for helping. A few things keep this repo easy to work on.
-
 ## Build and test
 
 ```sh
@@ -32,7 +30,7 @@ The first one builds and runs the unit tests. The next three walk through every 
 ## Rules
 
 - C99, no new dependencies, `vendor/goome.h` stays a plain copy of goome.
-- No comments in the code. Name things so they read on their own.
+- No comments in the code. Pick names that make sense without one.
 - `install.sh` stays POSIX sh and passes `shellcheck -s sh`.
 - Every generated script must pass `sh -n`. The unit tests check that for the common setups.
 - Anything that runs a command goes through `src/exec.c`, so test mode and the log redaction keep working.
@@ -43,11 +41,11 @@ The first one builds and runs the unit tests. The next three walk through every 
 ## Branches
 
 - `dev`: newest, may break. Every PR goes here. Publishes a `dev-<sha>` prerelease.
-- `beta`: testing. Gets `dev` by PR when it is worth trying. Publishes a `beta-<sha>` prerelease.
+- `beta`: testing. Gets `dev` by PR when it's worth trying. Publishes a `beta-<sha>` prerelease.
 - `main`: stable, the default branch. Gets `beta` by PR once it held up. Publishes the `main-<sha>` latest release.
 
-Branch off the latest `dev` and open the PR against `dev`. Nobody pushes to `dev`, `beta` or `main` directly. Promotions (`dev` -> `beta`, `beta` -> `main`) are their own PRs, merged with a merge commit so the branches keep sharing history.
+Branch off the latest `dev` and open the PR against `dev`. Nobody pushes to `dev`, `beta` or `main` directly. `dev` -> `beta` and `beta` -> `main` are their own PRs. Use a merge commit for those, a squash breaks the shared history.
 
 ## Pull requests
 
-Small and focused. Say what you changed and how you tested it, and keep the commit messages short.
+Keep them small. Say what you changed and how you tested it, and keep the commit messages short.

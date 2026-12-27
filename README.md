@@ -1,6 +1,8 @@
-# cinder-installer
+<h1 align="center">📦 Cinder Installer 📦</h1>
 
-A guided installer for Cinder, the Discord cat girl. It walks you through every step and puts her on a Linux machine, either the one you run it on or another one over SSH. When it finishes, she is running with your settings.
+<p align="center"><b>puts Cinder, my Discord cat girl, on a Linux machine</b></p>
+
+It asks you a few things and does the rest, on the machine you run it on or on another one over SSH. When it's done she's running with your settings.
 
 ## Install
 
@@ -10,7 +12,7 @@ Paste this on the machine she should live on, or on your own computer if you wan
 curl -fsSL https://raw.githubusercontent.com/cinderai/cinder-installer/main/install.sh | sh
 ```
 
-It is the same line in bash, zsh, fish and dash. If you would rather look at the code first, clone it and run it from there:
+The line is the same in bash, zsh, fish and dash. Want to look at the code first? Clone it and run it from there:
 
 ```sh
 git clone https://github.com/cinderai/cinder-installer; cd cinder-installer; sh install.sh
@@ -18,7 +20,7 @@ git clone https://github.com/cinderai/cinder-installer; cd cinder-installer; sh 
 
 If there is a display you get a window. On a server, over SSH, or when the window can't open, the same steps run full screen in your terminal. Nothing is installed until you say so on the Review step.
 
-Flags go on the end. With the first line that looks like `| sh -s -- --tui`, with the second one it is `sh install.sh --tui`.
+Flags go on the end. With the first line that's `| sh -s -- --tui`, with the second one it is `sh install.sh --tui`.
 
 | flag | what it does |
 |---|---|
@@ -36,7 +38,7 @@ Flags go on the end. With the first line that looks like `| sh -s -- --tui`, wit
 
 `-tui`, `-gui` and `-text` work too.
 
-The first line puts the installer in `~/.local/share/cinder-installer`. It is a small C program, so it gets compiled first, which takes about half a minute. If there is no compiler, it offers the prebuilt one (checksum checked) or asks before it installs a compiler.
+The first line puts the installer in `~/.local/share/cinder-installer`. It's a small C program and gets compiled first, about half a minute. If there is no compiler, it offers the prebuilt one (checksum checked) or asks before it installs a compiler.
 
 ## What it looks like
 
@@ -76,7 +78,7 @@ This is the terminal version in test mode, picking who does the chatting:
  Up/Down move  Enter change  Tab button  n next  Esc back  ? help  q quit
 ```
 
-The steps are the same everywhere:
+Same steps everywhere:
 
 ```
  Welcome > Target > What to install > Models > Settings > Access > Channel > Review > Install > Verify > Done
@@ -95,16 +97,16 @@ The steps are the same everywhere:
 
 ## Requirements
 
-- Linux with systemd. Debian and Ubuntu are tested first. Fedora, Arch, openSUSE, Alpine and Void are best effort.
+- Linux with systemd. Debian and Ubuntu are tested first. Fedora, Arch, openSUSE, Alpine and Void should work too, no promises.
 - x86_64 for the ready-made bot build. Other CPUs can build from source.
 - sudo on the target, for system packages and services.
-- A GPU is optional, see the next section. NVIDIA, AMD and Intel all work, and so does no GPU at all.
+- A GPU is optional, see the next section. NVIDIA, AMD and Intel all work.
 - XFCE, but only if you turn on her desktop features. If the target runs another desktop, the installer offers to add XFCE next to it and never removes what is there. Headless servers get XFCE on a virtual display. Everything else installs without XFCE.
 - A Discord bot token, your server id and your user id.
 
 ## Her settings
 
-The Settings step asks a few things about her, with the defaults filled in:
+The Settings step asks about her, with the defaults filled in:
 
 - **Her name** (`bot_name`, default Cinder) and **Your name** (`owner_name`). Leave your name empty and she calls her owner ned.
 - **Her time zone** (`timezone`), taken from the machine you install on. Empty leaves her on America/Chicago.
@@ -117,9 +119,9 @@ Only what you picked goes into `cinder.env`. Everywhere and Everything write not
 
 A plain server without a desktop is fine. Her desktop and the browser extension are off unless you turn them on, and without them no XFCE and no X server gets installed. The installer writes `CINDER_DESKTOP=off` and `CINDER_SHELL=off`, so she starts with the desktop, terminal and game tools switched off. Turning on Her desktop writes both as `on`. To add them later, run the installer again, pick Change its settings and turn on Her desktop. Her avatar is only a page on the dashboard, so it stays on (**Her avatar** turns it off).
 
-- **Root or not.** Logged in as root it needs no sudo. As a normal user it asks for your sudo password once and forgets it afterwards.
-- **Any terminal.** It works over SSH, on the Linux console and on a serial console, with or without colours and UTF-8. The smallest size is 40x12. Resizing is fine, and Ctrl-C always gives you your terminal back.
-- **Virtual machines.** No GPU passthrough needed. A virtual graphics card counts as no GPU, so the models run on the CPU or on another machine.
+- As root it needs no sudo. As a normal user it asks for your sudo password once and forgets it afterwards.
+- It works over SSH, on the Linux console and on a serial console, with or without colours and UTF-8. The smallest size is 40x12. You can resize it, and Ctrl-C gives you your terminal back.
+- In a VM you don't need GPU passthrough. A virtual graphics card counts as no GPU, so the models run on the CPU or on another machine.
 
 ### Servers you already have
 
@@ -186,28 +188,28 @@ The machine check picks a profile from `lspci`, `rocminfo`, `vulkaninfo` and `nv
 | weekly LoRA training | needs `nvidia-smi` and about 9 GB of VRAM. The installer does not set it up | off | off | off |
 
 How it works off NVIDIA:
-- **Cinder itself is not modified.** For speech to text, the installer builds whisper.cpp (pinned v1.9.6) with Vulkan and runs `whisper-server` on 127.0.0.1:7881. A small shim, [`shims/cinder_whisper_cpp.py`](shims/cinder_whisper_cpp.py), serves the API Cinder already speaks on 127.0.0.1:7871. For pictures, the installer downloads the pinned stable-diffusion.cpp release build (CPU, Vulkan or ROCm, sha256 checked), and [`shims/cinder_image_sdcpp.py`](shims/cinder_image_sdcpp.py) serves Cinder's picture API on 127.0.0.1:7870. It runs the same prompt safety checks as Cinder's CUDA picture server. Both shims are plain Python with no extra packages.
-- **CPU speech to text** uses Cinder's own Whisper service through a small wrapper that starts it with `device=cpu, compute_type=int8`.
-- **Ollama:** the installer writes a drop-in that picks the backend (`OLLAMA_VULKAN=1` for Vulkan, GPU libraries switched off for CPU) and puts the `ollama` user in the `render` and `video` groups. ROCm itself has to come from AMD's `amdgpu-install`. The installer does not install it, and without it AMD cards use Vulkan.
-- **torch** comes from the CPU wheel index unless a part runs on CUDA.
-- **Timeouts:** the CPU and Vulkan profiles give her longer timeouts (`LLM_TIMEOUT`). On the CPU she also gets a smaller context.
+- Cinder itself isn't changed. For speech to text, the installer builds whisper.cpp (pinned v1.9.6) with Vulkan and runs `whisper-server` on 127.0.0.1:7881. A small shim, [`shims/cinder_whisper_cpp.py`](shims/cinder_whisper_cpp.py), serves the API Cinder already speaks on 127.0.0.1:7871. For pictures, the installer downloads the pinned stable-diffusion.cpp release build (CPU, Vulkan or ROCm, sha256 checked), and [`shims/cinder_image_sdcpp.py`](shims/cinder_image_sdcpp.py) serves Cinder's picture API on 127.0.0.1:7870. It runs the same prompt safety checks as Cinder's CUDA picture server. Both shims are plain Python with no extra packages.
+- Speech to text on the CPU uses Cinder's own Whisper service through a small wrapper that starts it with `device=cpu, compute_type=int8`.
+- For Ollama the installer writes a drop-in that picks the backend (`OLLAMA_VULKAN=1` for Vulkan, GPU libraries switched off for CPU) and puts the `ollama` user in the `render` and `video` groups. ROCm itself has to come from AMD's `amdgpu-install`. The installer does not install it, and without it AMD cards use Vulkan.
+- torch comes from the CPU wheel index unless a part runs on CUDA.
+- The CPU and Vulkan profiles give her longer timeouts (`LLM_TIMEOUT`). On the CPU she also gets a smaller context.
 
 **ROCm on AMD cards.** On an AMD card without ROCm, the Target step offers **Install AMD's ROCm for this card**. It is ticked when the card is on ROCm's supported list and the distro has an install route, and it always asks you to confirm.
-- **Card check:** the installer reads the chip from `rocminfo` when ROCm is there, otherwise from the lspci name (Navi 31 is gfx1100, for example).
-- **Supported list:** gfx908, gfx90a, gfx942, gfx950, gfx1030, gfx1100, gfx1101, gfx1102, gfx1151, gfx1200 and gfx1201. It lives in `src/hw.c`. Older or smaller cards (RX 6600, RX 5000, most iGPUs) stay on Vulkan by default. You can still tick the box, but it may not work.
+- It reads the chip from `rocminfo` when ROCm is there, otherwise from the lspci name (Navi 31 is gfx1100, for example).
+- Supported cards: gfx908, gfx90a, gfx942, gfx950, gfx1030, gfx1100, gfx1101, gfx1102, gfx1151, gfx1200 and gfx1201. It lives in `src/hw.c`. Older or smaller cards (RX 6600, RX 5000, most iGPUs) stay on Vulkan by default. You can still tick the box, but it may not work.
 - **How it installs:**
   - Ubuntu 22.04 and 24.04: AMD's `amdgpu-install` from repo.radeon.com (`--usecase=rocm --no-dkms`, which keeps your kernel driver).
-  - Debian 12 and 13: the same, using the Ubuntu 22.04 and 24.04 packages. This is best effort.
+  - Debian 12 and 13: the same, using the Ubuntu 22.04 and 24.04 packages. Should work, no promises.
   - RHEL, Rocky, Alma and Oracle 8, 9 and 10: AMD's `el` packages.
   - SLES and openSUSE Leap 15 and 16: AMD's `sle` packages.
   - Fedora and Arch: the distro's own ROCm packages.
   - Other distros have no route and stay on Vulkan.
-- **After the install:** the service user and `ollama` join the `render` and `video` groups, and `rocminfo` has to show the card.
-- **If it fails:** when ROCm does not install, or `rocminfo` shows no GPU afterwards, the install carries on. Ollama gets a Vulkan drop-in instead, and stable-diffusion.cpp uses its Vulkan build. A reboot is sometimes needed before ROCm sees the card. Run the installer again after it.
+- After that the service user and `ollama` join the `render` and `video` groups, and `rocminfo` has to show the card.
+- If ROCm doesn't install, or `rocminfo` shows no GPU afterwards, it keeps going. Ollama gets a Vulkan drop-in instead, and stable-diffusion.cpp uses its Vulkan build. A reboot is sometimes needed before ROCm sees the card. Run the installer again after it.
 
-What really stays NVIDIA-only:
+What only works on NVIDIA:
 - **Her look references and look LoRA for pictures.** The CUDA picture server uses IP-Adapter references and her look LoRA. The stable-diffusion.cpp shim accepts references but ignores them, so self portraits follow only her look text and drift more.
-- **Her weekly LoRA training.** Cinder's training pipeline calls `nvidia-smi` and needs about 9 GB of VRAM. On other profiles it stays off. You can train on an NVIDIA machine and copy the model over, or skip it. The dashboard's GPU tab is empty without `nvidia-smi`, and that is fine.
+- **Her weekly LoRA training.** Cinder's training pipeline calls `nvidia-smi` and needs about 9 GB of VRAM. On other profiles it stays off. You can train on an NVIDIA machine and copy the model over, or skip it. The dashboard's GPU tab is empty without `nvidia-smi`, that's fine.
 
 ## How you reach the dashboard
 
@@ -260,7 +262,7 @@ Before anything downloads, the Models step shows the total download size and the
 
 ## API providers
 
-You can mix local parts and API parts freely. For each part you pick a provider, its address and a model name, and you can run a Test that makes one tiny request from the target. A box shows what you lose and what you gain with that choice. The Review step then lists which parts are local and which are API, with the combined impact.
+You can mix local parts and API parts. For each part you pick a provider, its address and a model name, and you can run a Test that makes one tiny request from the target. A box shows what you lose and gain. The Review step then lists which parts are local and which are API, with the combined impact.
 
 What Cinder can use today:
 
@@ -277,7 +279,7 @@ What Cinder can use today:
 
 With hosted speech, voice or pictures her pitch and tempo voice chain and the picture safety checks still run in the bot, but her Piper voice, reference pictures and look LoRA don't apply. The bot's `docs/providers.md` has the details.
 
-With hosted chat her own trained model isn't used, so her replies sound more generic, and training is off. Every reply sends her persona and recent chat to the provider, which costs per token. The bot's `docs/providers.md` has the per-provider notes. [docs/provider-support.md](docs/provider-support.md) lists what each part writes and what's still missing.
+With hosted chat her own trained model isn't used, so her replies sound more generic, and training is off. Every reply sends her persona and recent chat to the provider, which costs per token. [docs/provider-support.md](docs/provider-support.md) lists what each part writes and what's still missing.
 
 When a part is API only, the installer skips everything local for it: no Ollama, torch or model downloads, and no service unit. An install where everything is API needs no GPU and stays small. API keys are only written to `cinder.env` (mode 600), never to the installer's state or log. The provider list is [`providers.json`](providers.json). Each provider says which parts it can do (`ok`, `soon` or `no`), its default address, model suggestions, and what changes when you use it.
 
@@ -302,7 +304,7 @@ The Channel step has **Auto-update everything from these channels**. It is off b
 - It updates every part that is installed, each on its own channel (per-part channels are honoured): the bot (its release asset, sha256 checked), cinder-ui (the channel's branch), the browser extension (its release) and the GPU shims (from this repo's branch, only when whisper.cpp or stable-diffusion.cpp are in use).
 - When something new lands, [`updater/cinder-update.sh`](updater/cinder-update.sh) downloads and checks every part first. Then it waits until she is idle: no voice call, no game holding the GPU, no training.
 - It snapshots every part it touches, swaps them in together, restarts her once and checks her health. If she is not back up within 90 seconds it rolls all of them back. A version that failed is skipped until a newer one comes out.
-- **Never overwritten:** `cinder.env`, her data, the models, the voice libraries (libdave, libopus, libsodium) and the bot's persona files.
+- It never overwrites `cinder.env`, her data, the models, the voice libraries (libdave, libopus, libsodium) or the bot's persona files.
 - **cinder-ui keeps** `data/`, env files, logs and venvs, plus anything listed in `update-ui-keep.txt` in the install folder, one path or pattern per line. If you put in your own persona, `persona.md` is listed there already. Add files you edited by hand.
 - `--status` shows each part's channel, current version and newest version.
 - Beta and dev builds can break, so turning auto-update on for them asks you to confirm.
@@ -314,7 +316,7 @@ All four cinderai repos use the same branches: work goes feature branch -> PR in
 
 ## Test mode, dry run and other flags
 
-- `--test` runs through every screen with nothing real underneath.
+- `--test` runs through every screen but it's all fake.
   - The hardware is made up, and nothing is installed, downloaded, written or sent: no sudo, no ssh, no Cloudflare or Discord calls. Progress is faked.
   - The config is written only to a throwaway temp folder and shown on screen with the secrets hidden. The only other files it makes are the installer build in `build/`.
   - A TEST MODE banner stays up, and the last screen lists what a real run would have done.
@@ -351,7 +353,7 @@ All four cinderai repos use the same branches: work goes feature branch -> PR in
 - **Replies are slow on a CPU**: pick a smaller chat model on the Models step, or give her more RAM.
 - **Her terminal, desktop and game tools say they can't start**: they need the sudo rule from the What to install step.
 - **The tunnel says 1033 or 530**: cloudflared is not connected yet. `journalctl -u cinder-tunnel -n 50`.
-- **The dashboard says 401 or asks for a login**: that is the login. Use the username and password, your sign-in provider, or Cloudflare Access, whichever you picked.
+- **The dashboard says 401 or asks for a login**: that is the login. Use whichever one you picked on the Access step.
 - **The XFCE switch did not work**: install the xfce4 packages for your distro by hand and press Check again, or turn her desktop off.
 
 ## How it fits with the other cinderai repos
@@ -359,7 +361,7 @@ All four cinderai repos use the same branches: work goes feature branch -> PR in
 - `cinder`: the C# bot. The installer uses its release build, or builds it.
 - `cinder-ui`: the dashboard files, persona, speech and picture services, and training tools. The bot reads its `ui/` folder and persona.
 - `cinder-browser`: the Brave extension. It talks to the bot's bridge on 127.0.0.1.
-- `cinder-installer` (this one): gets the three of them onto a machine and wires them together, from the channel you pick.
+- `cinder-installer` (this one): puts those three on a machine and connects them, from the channel you pick.
 
 ## Building and tests
 

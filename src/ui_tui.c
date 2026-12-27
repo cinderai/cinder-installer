@@ -549,7 +549,7 @@ static void build(tui *t)
     case S_WELCOME:
         say(t, BOLD, "Hi! This puts Cinder on a Linux machine.");
         gap(t);
-        say(t, N, "It checks the machine, asks a few questions, shows you everything it is going to do, and then installs and starts her. Nothing changes before you say so on the Review step.");
+        say(t, N, "It checks the machine and asks a few questions. You see every command on the Review step, and nothing changes before you say so there.");
         gap(t);
         say(t, N, "Arrow keys move, Enter opens or changes a line, Tab jumps to the button. Your answers are saved as you go, never the passwords or tokens.");
         if (t->resume_ask) {
@@ -1332,7 +1332,7 @@ static int leave(tui *t)
 {
     int run = t->run_on && !t->run.finished && (t->a->step == S_INSTALL || t->a->step == S_VERIFY);
     if (!run) return 1;
-    int y = confirm(t, "Stop the install?", "The step that runs right now is told to stop, but one that runs as root may still finish. Run the installer again to pick up from here.", "Stop here", "Keep going", 0);
+    int y = confirm(t, "Stop the install?", "The current step gets told to stop, but if it runs as root it may still finish. Run the installer again to pick up from here.", "Stop here", "Keep going", 0);
     if (y || t->quit) ex_stop(&t->a->ex, &t->run.j);
     return y;
 }
