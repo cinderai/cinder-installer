@@ -104,7 +104,7 @@ The steps are the same everywhere:
 
 ## Installing on a server
 
-A plain server without a desktop is fine. Her desktop, browser and avatar extras are off unless you turn them on, and without them no XFCE and no X server gets installed. The installer sets `CINDER_DESKTOP=off` and starts her with the desktop, terminal and game tools switched off. You can turn those on later in her dashboard.
+A plain server without a desktop is fine. Her desktop and the browser extension are off unless you turn them on, and without them no XFCE and no X server gets installed. The installer writes `CINDER_DESKTOP=off` and starts her with the desktop, terminal and game tools switched off. To add them later, run the installer again, pick Change its settings and turn on Her desktop. Her avatar is only a page on the dashboard, so it stays on (**Her avatar** turns it off).
 
 - **Root or not.** Logged in as root it needs no sudo. As a normal user it asks for your sudo password once and forgets it afterwards.
 - **Any terminal.** It works over SSH, on the Linux console and on a serial console, with or without colours and UTF-8. The smallest size is 40x12. Resizing is fine, and Ctrl-C always gives you your terminal back.
@@ -319,6 +319,7 @@ All four cinderai repos use the same branches: work goes feature branch -> PR in
 - Every command and its output goes to `~/.local/state/cinder-installer/install.log`, with every password and token replaced by `****`.
 - A failed step stops with Retry and Skip buttons.
 - Nothing is ever removed. `cinder.env` is backed up before it is replaced, and an update does not touch it. The dashboard key and the bridge token are kept from the earlier install unless you ask for new ones, and it tells you when the extension needs the new bridge token.
+- After writing `cinder.env` it runs her own `cinder config check` and stops when something needs fixing. The checks at the end show her notes too.
 - Before installing, it checks that no other Cinder on the machine uses the same bot token (two bots on one token fight over every message) and that the ports are free.
 - Over SSH:
   - It opens one connection and reuses it for every step.
