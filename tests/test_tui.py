@@ -184,9 +184,9 @@ class Picking(Base):
         t = self.term("--test", "--tui", w=100, h=50)
         t.wait("Hi! This")
         t.key("enter")
-        t.wait("Look on the local network")
+        t.wait("servers on the local network")
         t.key("tab")
-        while "\u25b8 Look on" not in t.screen.text():
+        while "\u25b8 Look for" not in t.screen.text():
             t.key("down")
         t.key("enter")
         t.wait("found 6 more")
@@ -307,10 +307,10 @@ class Finding(Base):
         t = self.term("--dry-run", "--tui", "--fresh", w=110, h=60, env={"CINDER_SCAN_NET": NET + ".0/24"})
         t.wait("Hi! This")
         t.key("enter")
-        t.wait("Look on the local network too (%s.0/24)" % NET, 40)
+        t.wait("Look for servers on the local network (%s.0/24)" % NET, 40)
         t.key("tab")
         for _ in range(30):
-            if "\u25b8 Look on" in t.screen.text():
+            if "\u25b8 Look for" in t.screen.text():
                 break
             t.key("down")
         t.key("enter")

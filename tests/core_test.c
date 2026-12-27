@@ -1638,6 +1638,131 @@ static void test_mode_guard(void)
     ex_close(&e);
 }
 
+static void test_detect(void)
+{
+    char out[600], host[256], user[64], key[512];
+    int port;
+    CHECK(net_prefix("10." "1.2.3", out, sizeof(out)) == 0 && !strcmp(out, "10.1.2"));
+    CHECK(net_prefix("10." "1.2.0/24", out, sizeof(out)) == 0 && net_prefix("172.20.1", out, sizeof(out)) == 0);
+    CHECK(net_prefix("172.40" ".1.2", out, sizeof(out)) && net_prefix("203.0.113.9", out, sizeof(out)) && net_prefix("", out, sizeof(out)) && net_prefix("10." "1.2.3; id", out, sizeof(out)));
+    cfg_test_mode = 0;
+    CHECK(net_prefix("192.0.2.10", out, sizeof(out)));
+    CHECK(url_fix(PK_CHAT, " 192.0.2.30 ", out, sizeof(out)) == 0 && !strcmp(out, "http://192.0.2.30:11434"));
+    CHECK(url_fix(PK_TTS, "http://voice.example/", out, sizeof(out)) == 0 && !strcmp(out, "http://voice.example:7872"));
+    CHECK(url_fix(PK_CHAT, "https://llm.example/v1", out, sizeof(out)) == 0 && !strcmp(out, "https://llm.example/v1"));
+    CHECK(url_fix(PK_CHAT, "a b", out, sizeof(out)) && url_fix(PK_CHAT, "$(id)", out, sizeof(out)) && url_fix(PK_CHAT, "", out, sizeof(out)));
+
+    server_list l = {0};
+    CHECK(detect_parse(detect_fake(0), &l) == 1 && l.n == 1 && l.s[0].local);
+    CHECK(detect_parse(detect_fake(1), &l) == 1 && l.n == 7);
+    CHECK(detect_parse(detect_fake(1), &l) == 1 && l.n == 7);
+    int n = l.n;
+    CHECK(detect_parse("@@SRV|ollama|ready|http://x'$(id)|1|0|Ollama|\n@@SRV|what|ready|http://192.0.2.1:1|1|0|x|\n@@SRV|\nnoise\n", &l) == 0 && l.n == n);
+    provider_list pl;
+    char err[300];
+    CHECK(providers_load("providers.json", &pl, err, sizeof(err)) == 0);
+    const server *big = NULL;
+    for (int i = 0; i < l.n; i++)
+        if (!strcmp(l.s[i].url, "http://192.0.2.30:11434")) big = &l.s[i];
+    CHECK(big && server_fits(big, PK_CHAT) && server_fits(big, PK_VISION) && !server_fits(big, PK_TTS));
+    CHECK(server_model(big, &pl, PK_CHAT, out, sizeof(out)) && has(out, "abliterated"));
+    CHECK(server_model(big, &pl, PK_VISION, out, sizeof(out)) && !strcmp(out, "qwen2.5vl:7b"));
+    CHECK(server_has_model(big, "nomic-embed-text"));
+    detect_free(&l);
+    providers_free(&pl);
+
+    sbuf s = {0};
+    detect_script("127.0.77", "", "", &s);
+    CHECK(write_and_check_sh("detect", s.s) && s.len < 60000);
+    sb_free(&s);
+
+    char path[700];
+    ssh_host hs[8];
+    snprintf(path, sizeof(path), "%s/more.conf", scratch);
+    write_file(path, "Host gpu-box\n  User example\n", 0600);
+    snprintf(path, sizeof(path), "%s/config", scratch);
+    write_file(path, "# mine\nHost one two *.example !no\n  HostName 192.0.2.4\nInclude more.conf\nHost *\n  User x\nhost=one\nHost -oProxyCommand=x\n", 0600);
+    n = ssh_hosts_parse(path, hs, 8, 0);
+    CHECK(n == 3 && !strcmp(hs[0].name, "one") && !strcmp(hs[1].name, "two") && !strcmp(hs[2].name, "gpu-box"));
+    CHECK(ssh_hosts_parse("/does/not/exist", hs, 8, 0) == 0);
+    CHECK(ssh_g_parse("host one\nuser example\nhostname 192.0.2.4\nport 2200\nidentityfile /k/one\nidentityfile /k/two\nproxyjump none\n", host, sizeof(host), user, sizeof(user), &port, key, sizeof(key)) == 0);
+    CHECK(!strcmp(host, "192.0.2.4") && !strcmp(user, "example") && port == 2200 && !strcmp(key, "/k/one"));
+    CHECK(ssh_g_parse("hostname a\nproxyjump bastion\n", host, sizeof(host), user, sizeof(user), &port, key, sizeof(key)) == 1);
+    CHECK(ssh_g_parse("", host, sizeof(host), user, sizeof(user), &port, key, sizeof(key)) == -1);
+}
+
+static void test_reinstall(void)
+{
+    cfg c;
+    hw h;
+    model_list ml;
+    char err[300], cmd[3000];
+    models_load("models.json", &ml, err, sizeof(err));
+    CHECK(choice_parse("Stable (main)|Beta|Dev", "beta") == 1 && choice_parse("Stable (main)|Beta|Dev", "3") == 2 && choice_parse("Stable (main)|Beta|Dev", "stab") == 0);
+    CHECK(choice_parse("One a|One b", "one") == -1 && choice_parse("A|B", "0") == -1 && choice_parse("A|B", "") == -1);
+    CHECK(hw_parse("os=x\npm=apt-get\nsudo=root\nhome=/root\nfound=/srv/cinder\nfound_user=cinder-bot\nvirt=kvm\nuser_bus=0\ndisplay=none\n"
+                   "@@lspci\n00:01.0 VGA compatible controller: Red Hat, Inc. Virtio 1.0 GPU (rev 01)\n@@rocminfo\n@@vulkan\n@@end\n", &h) == 0);
+    CHECK(!strcmp(h.found, "/srv/cinder") && !strcmp(h.virt, "kvm") && hw_profile(&h) == P_CPU && h.headless);
+    cfg_defaults(&c);
+    CHECK(step_from(&c, S_TARGET, 1) == S_WHAT);
+    cfg_set(&c, F_FOUND, "/srv/cinder");
+    CHECK(cfg_updating(&c) && step_from(&c, S_TARGET, 1) == S_REVIEW && step_from(&c, S_REVIEW, -1) == S_TARGET);
+    task_list tl;
+    tasks_build(&c, &h, &ml, &tl);
+    CHECK(tl.n == 1 && !strcmp(tl.t[0].id, "update") && tl.t[0].root && has(tl.t[0].script.s, "--now") && !has(tl.t[0].script.s, "cinder.env.new"));
+    CHECK(write_and_check_sh("update", tl.t[0].script.s));
+    tasks_free(&tl);
+    verify_build(&c, &ml, &tl);
+    CHECK(tl.n == 1 && write_and_check_sh("verify-update", tl.t[0].script.s));
+    tasks_free(&tl);
+    cfg_set(&c, F_EXISTING, "1");
+    cfg_test_mode = 0;
+    CHECK(cfg_check(&c, F_DISCORD_TOKEN, err, sizeof(err)) && cfg_check(&c, F_GUILD_ID, err, sizeof(err)) && cfg_check(&c, F_DASH_PASS, err, sizeof(err)));
+    cfg_set(&c, F_FOUND, "");
+    CHECK(!cfg_check(&c, F_DISCORD_TOKEN, err, sizeof(err)));
+    cfg_set(&c, F_TARGET, "2");
+    tasks_build(&c, &h, &ml, &tl);
+    CHECK(tl.n == 1 && !strcmp(tl.t[0].id, "container") && write_and_check_sh("container", tl.t[0].script.s));
+    tasks_free(&tl);
+
+    cfg_defaults(&c);
+    char pre[800], old[900];
+    snprintf(pre, sizeof(pre), "%s/again", scratch);
+    snprintf(cmd, sizeof(cmd), "%s/app", pre);
+    mkdirs(cmd, 0700);
+    cfg_set(&c, F_PREFIX, pre);
+    cfg_set(&c, F_UNITS, "1");
+    snprintf(old, sizeof(old), "%s/cinder.env", pre);
+    write_file(old, "# hello\nDISCORD_TOKEN=old-token\nALLOWED_GUILD_ID=123456789012345678\nWEB_KEY=old-key\nWEB_PORT=9000\nLLM_PROVIDER=openai\nPING_HOURS=5\nODD=a=b $c\n", 0600);
+    tasks_build(&c, &h, &ml, &tl);
+    for (int i = 0; i < tl.n; i++)
+        if (!strcmp(tl.t[i].id, "config")) {
+            CHECK(write_and_check_sh("config", tl.t[i].script.s));
+            snprintf(cmd, sizeof(cmd), "sh '%s/config.sh' >/dev/null 2>&1", scratch);
+            CHECK(system(cmd) == 0);
+        }
+    tasks_free(&tl);
+    sbuf env = {0};
+    char *got = realpath(old, NULL);
+    CHECK(got && read_file(got, &env) == 0);
+    free(got);
+    CHECK(has(env.s, "\nDISCORD_TOKEN=old-token\n") && has(env.s, "\nALLOWED_GUILD_ID=123456789012345678\n") && has(env.s, "\nWEB_KEY=old-key\n"));
+    CHECK(has(env.s, "\nWEB_PORT=8088\n") && !has(env.s, "LLM_PROVIDER") && has(env.s, "\nPING_HOURS=5\n") && has(env.s, "\nODD=a=b $c\n") && has(env.s, "\nCINDER_DESKTOP=off\n"));
+    sb_free(&env);
+    snprintf(cmd, sizeof(cmd), "ls '%s'/cinder.env.bak-* >/dev/null 2>&1", pre);
+    CHECK(system(cmd) == 0);
+
+    static app a;
+    CHECK(app_init(&a, EX_TEST, "models.json") == 0);
+    prefill_parse(&a, "@@ENV|WEB_PORT=9000\n@@ENV|OLLAMA_URL=http://192.0.2.30:11434\n@@ENV|LOCAL_MODEL=qwen3:14b\n@@ENV|VISION_MODEL=qwen2.5vl:3b\n@@ENV|TTS_URL=http://192.0.2.30:7872\n@@ENV|WHISPER_URL=http://127.0.0.1:7871\n"
+                      "@@UNIT|cinder-bot\n@@UNIT|cinder-whisper\n@@SITE|https://192.0.2.7:9443\n@@LOGIN|password\n");
+    CHECK(!strcmp(cfg_get(&a.c, F_WEB_PORT), "9000") && !strcmp(cfg_get(&a.c, F_AM_CHAT), "qwen3:14b") && api_on(&a.c, PK_VISION));
+    CHECK(cfg_on(&a.c, F_TTS) && api_on(&a.c, PK_TTS) && cfg_on(&a.c, F_STT) && !api_on(&a.c, PK_STT) && !cfg_on(&a.c, F_IMAGE));
+    CHECK(cfg_int(&a.c, F_ACCESS) == A_LAN && cfg_int(&a.c, F_HTTPS) == H_SELF && !strcmp(cfg_get(&a.c, F_PROXY_PORT), "9443"));
+    app_free(&a);
+    models_free(&ml);
+}
+
 int main(void)
 {
     snprintf(scratch, sizeof(scratch), "%s/core-test-%d", getenv("TEST_TMP") ? getenv("TEST_TMP") : "build", (int)getpid());
@@ -1659,6 +1784,8 @@ int main(void)
     test_auto_update();
     test_rocm();
     test_mode_guard();
+    test_detect();
+    test_reinstall();
     char rm[800];
     snprintf(rm, sizeof(rm), "rm -rf '%s'", scratch);
     if (system(rm)) printf("note: could not remove %s\n", scratch);
