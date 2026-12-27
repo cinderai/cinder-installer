@@ -1741,6 +1741,24 @@ static void test_reinstall(void)
             snprintf(cmd, sizeof(cmd), "sh '%s/config.sh' >/dev/null 2>&1", scratch);
             CHECK(system(cmd) == 0);
         }
+    char bin[900];
+    snprintf(bin, sizeof(bin), "%s/cs", pre);
+    mkdirs(bin, 0700);
+    snprintf(bin, sizeof(bin), "%s/cs/cinder.env.example", pre);
+    write_file(bin, "CINDER_DESKTOP=off\n", 0600);
+    snprintf(bin, sizeof(bin), "%s/app/persona.md", pre);
+    write_file(bin, "hi\n", 0600);
+    snprintf(bin, sizeof(bin), "%s/cs/cinder", pre);
+    write_file(bin, "#!/bin/sh\n[ \"$1 $2 $3\" = 'config check --env' ] || exit 1\necho '  fix   the token is wrong'\nexit 78\n", 0700);
+    snprintf(cmd, sizeof(cmd), "sh '%s/config.sh' > '%s/out' 2>&1", scratch, scratch);
+    CHECK(system(cmd) != 0);
+    sbuf said = {0};
+    snprintf(cmd, sizeof(cmd), "%s/out", scratch);
+    read_file(cmd, &said);
+    CHECK(has(said.s, "the token is wrong") && has(said.s, "config check found something to fix"));
+    sb_free(&said);
+    CHECK(verify_parse("CHECK|settings|fail|her config check says:\nCHECK|fix|note|the token is wrong\nCHECK|a|ok|b\n", &said) == 1 && has(said.s, "1 of 2 checks failed") && has(said.s, "fix   the token is wrong"));
+    sb_free(&said);
     tasks_free(&tl);
     sbuf env = {0};
     char *got = realpath(old, NULL);

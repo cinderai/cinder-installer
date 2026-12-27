@@ -115,7 +115,7 @@ class Term:
         end = time.time() + timeout
         while time.time() < end:
             self.pump()
-            if want in self.screen.text():
+            if want in self.screen.text() and "One moment" not in self.screen.text():
                 return self.screen.text()
         raise AssertionError("never saw %r in:\n%s" % (want, self.screen.text()))
 
