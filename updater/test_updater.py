@@ -224,6 +224,24 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
         self.assertFalse(os.path.exists(self.calls))
 
+    def test_now_updates_even_when_the_timer_is_off(self):
+        self.config(enabled=0)
+        r = self.run_it("--now")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("new", self.read(os.path.join(self.cs, "cinder")))
+        r = self.run_it("--now")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("nothing to update", r.stdout)
+
+    def test_now_says_when_she_is_busy(self):
+        self.config(enabled=0)
+        self.stub.status = {"voice": {"connected": True}, "gpu": {"manager": {}}}
+        before = self.snapshot()
+        r = self.run_it("--now")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("try again when she is free", r.stdout)
+        self.assertEqual(before, self.snapshot())
+
     def test_status_shows_every_part_and_dry_run_changes_nothing(self):
         self.config(enabled=0, parts="bot ui browser shims")
         before = self.snapshot()
