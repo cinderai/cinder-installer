@@ -1733,7 +1733,7 @@ static void test_reinstall(void)
     cfg_set(&c, F_PREFIX, pre);
     cfg_set(&c, F_UNITS, "1");
     snprintf(old, sizeof(old), "%s/cinder.env", pre);
-    write_file(old, "# hello\nDISCORD_TOKEN=old-token\nALLOWED_GUILD_ID=123456789012345678\nWEB_KEY=old-key\nWEB_PORT=9000\nLLM_PROVIDER=openai\nPING_HOURS=5\nODD=a=b $c\n", 0600);
+    write_file(old, "# hello\nDISCORD_TOKEN=old-token\nALLOWED_GUILD_ID=123456789012345678\nWEB_KEY=old-key\nWEB_PORT=9000\nLLM_PROVIDER=openai\nPING_HOURS=5\nODD=a=b $c\nTOOLS_OFF=web\nCHANNELS_ONLY=100000000000000009\nCINDER_SHELL=on\n", 0600);
     tasks_build(&c, &h, &ml, &tl);
     for (int i = 0; i < tl.n; i++)
         if (!strcmp(tl.t[i].id, "config")) {
@@ -1766,6 +1766,7 @@ static void test_reinstall(void)
     free(got);
     CHECK(has(env.s, "\nDISCORD_TOKEN=old-token\n") && has(env.s, "\nALLOWED_GUILD_ID=123456789012345678\n") && has(env.s, "\nWEB_KEY=old-key\n"));
     CHECK(has(env.s, "\nWEB_PORT=8088\n") && !has(env.s, "LLM_PROVIDER") && has(env.s, "\nPING_HOURS=5\n") && has(env.s, "\nODD=a=b $c\n") && has(env.s, "\nCINDER_DESKTOP=off\n"));
+    CHECK(has(env.s, "\nTOOLS_OFF=web\n") && has(env.s, "\nCHANNELS_ONLY=100000000000000009\n") && has(env.s, "\nCINDER_SHELL=off\n") && !has(env.s, "CINDER_SHELL=on"));
     sb_free(&env);
     snprintf(cmd, sizeof(cmd), "ls '%s'/cinder.env.bak-* >/dev/null 2>&1", pre);
     CHECK(system(cmd) == 0);
@@ -1777,6 +1778,72 @@ static void test_reinstall(void)
     CHECK(!strcmp(cfg_get(&a.c, F_WEB_PORT), "9000") && !strcmp(cfg_get(&a.c, F_AM_CHAT), "qwen3:14b") && api_on(&a.c, PK_VISION));
     CHECK(cfg_on(&a.c, F_TTS) && api_on(&a.c, PK_TTS) && cfg_on(&a.c, F_STT) && !api_on(&a.c, PK_STT) && !cfg_on(&a.c, F_IMAGE));
     CHECK(cfg_int(&a.c, F_ACCESS) == A_LAN && cfg_int(&a.c, F_HTTPS) == H_SELF && !strcmp(cfg_get(&a.c, F_PROXY_PORT), "9443"));
+    app_free(&a);
+    models_free(&ml);
+}
+
+static void test_her_settings(void)
+{
+    char err[300], ids[VAL_CAP];
+    model_list ml;
+    CHECK(models_load("models.json", &ml, err, sizeof(err)) == 0);
+    cfg c;
+    cfg_defaults(&c);
+    sbuf env = {0};
+    render_env(&c, "/srv/cinder", &ml, &env);
+    CHECK(has(env.s, "\nCINDER_DESKTOP=off\nCINDER_SHELL=off\n"));
+    CHECK(!has(env.s, "BOT_NAME=") && !has(env.s, "OWNER_NAME=") && !has(env.s, "BOT_TIMEZONE=") && !has(env.s, "CHANNELS_ONLY") && !has(env.s, "TOOLS_OFF"));
+    sb_clear(&env);
+    cfg_set(&c, F_DESKTOP, "1");
+    render_env(&c, "/srv/cinder", &ml, &env);
+    CHECK(has(env.s, "\nCINDER_DESKTOP=on\nCINDER_SHELL=on\n"));
+    sb_clear(&env);
+    cfg_set(&c, F_DESKTOP, "0");
+    cfg_set(&c, F_BOT_NAME, "Luna");
+    cfg_set(&c, F_OWNER_NAME, "Alex");
+    cfg_set(&c, F_TIMEZONE, "Europe/Berlin");
+    cfg_set(&c, F_TALK_WHERE, "1");
+    cfg_set(&c, F_TALK_CHANNELS, "100000000000000005, 100000000000000006");
+    cfg_set(&c, F_TOOLS, "1");
+    render_env(&c, "/srv/cinder", &ml, &env);
+    CHECK(has(env.s, "\nBOT_NAME=Luna\n") && has(env.s, "\nOWNER_NAME=Alex\n") && has(env.s, "\nBOT_TIMEZONE=Europe/Berlin\n"));
+    CHECK(has(env.s, "\nCHANNELS_ONLY=100000000000000005,100000000000000006\n"));
+    CHECK(has(env.s, "\nTOOLS_OFF=shell,desktop,games,messaging,profile\n"));
+    sb_clear(&env);
+    cfg_set(&c, F_TOOLS, "2");
+    render_env(&c, "/srv/cinder", &ml, &env);
+    CHECK(has(env.s, "\nTOOLS_OFF=web,pictures,voice,memory,shell,desktop,games,messaging,profile,avatar,watch,moods,helper,reactions,context\n"));
+    sb_clear(&env);
+    render_container_env(&c, &ml, &env);
+    CHECK(!has(env.s, "CINDER_SHELL") && !has(env.s, "CINDER_DESKTOP") && has(env.s, "\nBOT_NAME=Luna\n"));
+    sb_free(&env);
+    CHECK(channel_ids_ok("100000000000000005") && channel_ids_ok("100000000000000005,100000000000000006"));
+    CHECK(!channel_ids_ok("") && !channel_ids_ok("general") && !channel_ids_ok("1234"));
+    CHECK(!strcmp(channel_ids_join(" 100000000000000005 ,  100000000000000006 ", ids, sizeof(ids)), "100000000000000005,100000000000000006"));
+    CHECK(tools_off_preset(tools_off_list(1)) == 1 && tools_off_preset(tools_off_list(2)) == 2 && tools_off_preset("web") == 0);
+    int bad = -1;
+    cfg_defaults(&c);
+    cfg_set(&c, F_DISCORD_TOKEN, TOKEN);
+    cfg_set(&c, F_GUILD_ID, "123456789012345678");
+    CHECK(cfg_check_step(&c, S_CONFIG, err, sizeof(err), &bad));
+    cfg_set(&c, F_OWNER_NAME, "Al$ex");
+    CHECK(!cfg_check_step(&c, S_CONFIG, err, sizeof(err), &bad) && bad == F_OWNER_NAME);
+    cfg_set(&c, F_OWNER_NAME, "Alex");
+    cfg_set(&c, F_TIMEZONE, "Europe Berlin");
+    CHECK(!cfg_check_step(&c, S_CONFIG, err, sizeof(err), &bad) && bad == F_TIMEZONE);
+    cfg_set(&c, F_TIMEZONE, "Europe/Berlin");
+    cfg_set(&c, F_TALK_WHERE, "1");
+    CHECK(!cfg_check_step(&c, S_CONFIG, err, sizeof(err), &bad) && bad == F_TALK_CHANNELS);
+    cfg_set(&c, F_TALK_CHANNELS, "100000000000000005");
+    CHECK(cfg_check_step(&c, S_CONFIG, err, sizeof(err), &bad));
+    hw h;
+    CHECK(hw_parse("os=x\npm=apt-get\nxfce_running=1\nde=\ndisplay=x11\nsudo=root\ntz=Europe/Berlin\n", &h) == 0 && !strcmp(h.tz, "Europe/Berlin"));
+
+    static app a;
+    CHECK(app_init(&a, EX_TEST, "models.json") == 0);
+    prefill_parse(&a, "@@ENV|BOT_NAME=Luna\n@@ENV|OWNER_NAME=Alex\n@@ENV|BOT_TIMEZONE=Asia/Tokyo\n@@ENV|CHANNELS_ONLY=100000000000000005\n@@ENV|TOOLS_OFF=shell,desktop,games,messaging,profile\n");
+    CHECK(!strcmp(cfg_get(&a.c, F_BOT_NAME), "Luna") && !strcmp(cfg_get(&a.c, F_OWNER_NAME), "Alex") && !strcmp(cfg_get(&a.c, F_TIMEZONE), "Asia/Tokyo"));
+    CHECK(cfg_int(&a.c, F_TALK_WHERE) == 1 && !strcmp(cfg_get(&a.c, F_TALK_CHANNELS), "100000000000000005") && cfg_int(&a.c, F_TOOLS) == 1);
     app_free(&a);
     models_free(&ml);
 }
@@ -1804,6 +1871,7 @@ int main(void)
     test_mode_guard();
     test_detect();
     test_reinstall();
+    test_her_settings();
     char rm[800];
     snprintf(rm, sizeof(rm), "rm -rf '%s'", scratch);
     if (system(rm)) printf("note: could not remove %s\n", scratch);

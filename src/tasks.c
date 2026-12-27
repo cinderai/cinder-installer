@@ -472,7 +472,7 @@ static int in_words(const char *words, const char *w, size_t n)
 
 void render_container_env(const cfg *c, const model_list *ml, sbuf *out)
 {
-    static const char skip[] = "CINDER_ROOT CINDER_UI HF_HOME PIPER_DIR IMAGE_CHECKPOINT WHISPER_DEVICE WHISPER_COMPUTE WEB_BIND WEB_PORT CINDER_DESKTOP CINDER_AVATAR CINDER_BRIDGE CINDER_BRIDGE_BIND CINDER_BRIDGE_PORT CINDER_BRIDGE_TOKEN";
+    static const char skip[] = "CINDER_ROOT CINDER_UI HF_HOME PIPER_DIR IMAGE_CHECKPOINT WHISPER_DEVICE WHISPER_COMPUTE WEB_BIND WEB_PORT CINDER_DESKTOP CINDER_SHELL CINDER_AVATAR CINDER_BRIDGE CINDER_BRIDGE_BIND CINDER_BRIDGE_PORT CINDER_BRIDGE_TOKEN";
     sbuf env = {0};
     render_env(c, "/cinder", ml, &env);
     for (const char *p = env.s; p && *p;) {

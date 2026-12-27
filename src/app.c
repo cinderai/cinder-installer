@@ -173,6 +173,7 @@ int app_probe(app *a, sbuf *out)
     snprintf(num, sizeof(num), "%d", a->h.ram_mb);
     cfg_set(&a->c, F_RAM, num);
     if (!cfg_get(&a->c, F_LAN_IP)[0] && a->h.lan_ip[0]) cfg_set(&a->c, F_LAN_IP, a->h.lan_ip);
+    if (!cfg_get(&a->c, F_TIMEZONE)[0] && !a->given[F_TIMEZONE] && a->h.tz[0]) cfg_set(&a->c, F_TIMEZONE, a->h.tz);
     snprintf(num, sizeof(num), "%d", a->h.vram_mb);
     cfg_set(&a->c, F_VRAM, num);
     cfg_set(&a->c, F_ROCM, a->h.rocm ? "1" : "0");
@@ -794,7 +795,8 @@ void app_done_text(app *a, sbuf *out)
         sb_addf(out, "She runs in a container. From %s/cinder:\n"
                      "  sh container/run.sh logs      follow her log\n  sh container/run.sh update    get the newest version\n  sh container/run.sh stop      stop her, she keeps her memory\n"
                      "Her settings are in %s/cinder/container/cinder.env. Run sh container/run.sh after a change.\n"
-                     "The dashboard is on 127.0.0.1:8088 and wants a login proxy in front, cinder/docs/DEPLOY-NOTES.md shows one.\n", cfg_get(c, F_PREFIX), cfg_get(c, F_PREFIX));
+                     "The dashboard is on 127.0.0.1:8088 and wants a login proxy in front, cinder/docs/DEPLOY-NOTES.md shows one.\n"
+                     "To change her name, channels and tools from a file, make a cinder.toml in her data volume: docker exec cinder entrypoint.sh config init (write podman for Podman), then see cinder/docs/CUSTOMIZE.md.\n", cfg_get(c, F_PREFIX), cfg_get(c, F_PREFIX));
     } else if (cfg_on(c, F_BOT)) {
         sb_addf(out, "Dashboard: %s\n", public_url(c, url, sizeof(url)));
         int l = cfg_int(c, F_LOGIN);
@@ -815,6 +817,13 @@ void app_done_text(app *a, sbuf *out)
         if (cfg_cpu(c) && local_on(c, MK_CHAT)) sb_add(out, "  - CPU only: her first reply after a while takes longer while the model loads\n");
         if (cfg_on(c, F_AUTO_UPDATE)) sb_addf(out, "  - auto-update is on: every %d minutes it looks for new versions of every part, the bot on %s (sh <install folder>/updater/cinder-update.sh --status shows what it sees)\n", au_minutes(c), channel_name(channel_of(c, CP_BOT)));
         else sb_add(out, "  - auto-update is off. To update her, run the installer again and pick Update\n");
+        {
+            const char *p = cfg_get(c, F_PREFIX), *who = cfg_user_units(c) ? "" : cfg_run_user(c);
+            char sudo[100] = "";
+            if (who[0]) snprintf(sudo, sizeof(sudo), "sudo -u %s ", who);
+            sb_addf(out, "  - to keep her name, channels and tools in a file you can edit, make a cinder.toml: %ssh -c 'cd %s/cs && CINDER_ROOT=%s/app CINDER_UI=%s/cs/ui LD_LIBRARY_PATH=%s/cs ./cinder config init --env %s/cinder.env'. A setting in cinder.env wins over that file. Ideas are in cinder/docs/CUSTOMIZE.md\n",
+                    sudo, p, p, p, p, p);
+        }
     }
     if (channel_of(c, CP_INSTALLER) != CH_STABLE) sb_addf(out, "Installer channel: %s, sh install.sh --prebuilt --channel %s fetches that build next time.\n", channel_label(channel_of(c, CP_INSTALLER)), channel_name(channel_of(c, CP_INSTALLER)));
     if (a->mode == EX_TEST) {
@@ -858,11 +867,17 @@ static void prefill_env(app *a, const char *k, const char *v)
     static const struct {
         const char *k;
         int f;
-    } same[] = {{"WEB_PORT", F_WEB_PORT}, {"WEB_OWNER_USER", F_DASH_USER}, {"ALLOWED_GUILD_ID", F_GUILD_ID}, {"OWNER_ID", F_OWNER_ID}, {"CINDER_BRIDGE_PORT", F_BRIDGE_PORT}, {"WHISPER_HOTWORDS", F_BOT_NAME}};
+    } same[] = {{"WEB_PORT", F_WEB_PORT}, {"WEB_OWNER_USER", F_DASH_USER}, {"ALLOWED_GUILD_ID", F_GUILD_ID}, {"OWNER_ID", F_OWNER_ID}, {"CINDER_BRIDGE_PORT", F_BRIDGE_PORT}, {"WHISPER_HOTWORDS", F_BOT_NAME}, {"BOT_NAME", F_BOT_NAME}, {"OWNER_NAME", F_OWNER_NAME}, {"BOT_TIMEZONE", F_TIMEZONE}};
     static const char *brains[] = {"LLM", "VISION", "WHISPER", "TTS", "IMAGE", "HELPER"};
     if (!*v) return;
     for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++)
         if (!strcmp(k, same[i].k)) cfg_set(&a->c, same[i].f, v);
+    if (!strcmp(k, "CHANNELS_ONLY")) cfg_set(&a->c, F_TALK_WHERE, "1"), cfg_set(&a->c, F_TALK_CHANNELS, v);
+    if (!strcmp(k, "TOOLS_OFF")) {
+        char num[8];
+        snprintf(num, sizeof(num), "%d", tools_off_preset(v));
+        cfg_set(&a->c, F_TOOLS, num);
+    }
     if (!strcmp(k, "OLLAMA_URL")) prefill_server(a, PK_CHAT, v), prefill_server(a, PK_VISION, v);
     if (!strcmp(k, "WHISPER_URL")) prefill_server(a, PK_STT, v);
     if (!strcmp(k, "TTS_URL")) prefill_server(a, PK_TTS, v);
@@ -933,7 +948,7 @@ int app_prefill(app *a)
     sb_add(&s, "P=");
     shq(&s, a->h.found);
     sb_add(&s, "\n[ -r \"$P/cinder.env\" ] || exit 5\n"
-               "sed -n -e '/_API_KEY=/d' -e 's/^\\(WEB_PORT\\|WEB_OWNER_USER\\|ALLOWED_GUILD_ID\\|OWNER_ID\\|OLLAMA_URL\\|LOCAL_MODEL\\|VISION_MODEL\\|WHISPER_URL\\|TTS_URL\\|IMAGE_URL\\|CINDER_BRIDGE\\|CINDER_AVATAR\\|CINDER_BRIDGE_PORT\\|WHISPER_HOTWORDS\\|TTS_VOICE\\)=/@@ENV|&/p' "
+               "sed -n -e '/_API_KEY=/d' -e 's/^\\(WEB_PORT\\|WEB_OWNER_USER\\|ALLOWED_GUILD_ID\\|OWNER_ID\\|OLLAMA_URL\\|LOCAL_MODEL\\|VISION_MODEL\\|WHISPER_URL\\|TTS_URL\\|IMAGE_URL\\|CINDER_BRIDGE\\|CINDER_AVATAR\\|CINDER_BRIDGE_PORT\\|WHISPER_HOTWORDS\\|BOT_NAME\\|OWNER_NAME\\|BOT_TIMEZONE\\|CHANNELS_ONLY\\|TOOLS_OFF\\|TTS_VOICE\\)=/@@ENV|&/p' "
                "-e 's/^\\(LLM\\|VISION\\|WHISPER\\|TTS\\|IMAGE\\|HELPER\\)_\\(PROVIDER\\|BASE_URL\\|MODEL\\)=/@@ENV|&/p' \"$P/cinder.env\"\n"
                "for u in /etc/systemd/system/cinder-*.service \"$HOME\"/.config/systemd/user/cinder-*.service; do [ -f \"$u\" ] && echo \"@@UNIT|$(basename \"$u\" .service)\"; done\n"
                "sed -n 's/^\\(https\\{0,1\\}:.*\\) {$/@@SITE|\\1/p' \"$P/proxy/Caddyfile\" 2>/dev/null | head -n1\n"

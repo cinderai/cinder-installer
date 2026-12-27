@@ -36,6 +36,7 @@ static int tts_key(const cfg *c) { return media_key(c, PK_TTS); }
 static int image_key(const cfg *c) { return media_key(c, PK_IMAGE); }
 static int tts_voice(const cfg *c) { return bot_on(c) && api_hosted(c, PK_TTS); }
 static int sudoers_shown(const cfg *c) { return bot_on(c) && sys_units(c) && cfg_on(c, F_DESKTOP); }
+static int talk_channels_shown(const cfg *c) { return bot_on(c) && cfg_int(c, F_TALK_WHERE) == 1; }
 static int acc(const cfg *c) { return bot_on(c); }
 static int lan_shown(const cfg *c) { return bot_on(c) && cfg_int(c, F_ACCESS) == A_LAN; }
 static int https_shown(const cfg *c) { return lan_shown(c); }
@@ -122,6 +123,11 @@ const field FIELDS[F_COUNT] = {
     [F_OWNER_ID] = {"owner_id", "Your Discord user id", "Right click yourself in Discord with developer mode on, Copy User ID. Empty = whoever owns the bot application.", "", K_TEXT, S_CONFIG, NULL, bot_on},
     [F_GUILD_ID] = {"guild_id", "Server (guild) id", "The one server she answers in. Right click the server icon, Copy Server ID.", "", K_TEXT, S_CONFIG, NULL, bot_on},
     [F_BOT_NAME] = {"bot_name", "Her name", "What people call her. Used as the speech to text hint word so she hears her own name.", "Cinder", K_TEXT, S_CONFIG, NULL, bot_on},
+    [F_OWNER_NAME] = {"owner_name", "Your name", "What she calls you. If you leave it empty she calls her owner ned.", "", K_TEXT, S_CONFIG, NULL, bot_on},
+    [F_TIMEZONE] = {"timezone", "Her time zone", "Like Europe/Berlin. Filled in from the machine, empty leaves it at America/Chicago.", "", K_TEXT, S_CONFIG, NULL, bot_on},
+    [F_TALK_WHERE] = {"talk_where", "Where she talks", "Everywhere in her server, or only in the channels you list. In the other channels she doesn't read or remember anything.", "0", K_CHOICE, S_CONFIG, "Everywhere|Only some channels", bot_on},
+    [F_TALK_CHANNELS] = {"talk_channels", "Her channels", "Channel ids separated by commas. A category id covers every channel in it. Right click a channel with developer mode on, Copy Channel ID.", "", K_TEXT, S_CONFIG, NULL, talk_channels_shown},
+    [F_TOOLS] = {"tools", "Tools she may use", "Everything keeps all of them. Safe only turns off commands, her desktop, games, messaging and changing her own profile. No tools leaves her chatting and nothing else.", "0", K_CHOICE, S_CONFIG, "Everything|Safe only|No tools", bot_on},
     [F_PERSONA] = {"persona", "Persona file (optional)", "Your own persona.md on this machine, copied over the default one. Empty keeps the stock persona.", "", K_TEXT, S_CONFIG, NULL, bot_on},
     [F_WEB_PORT] = {"web_port", "Bot web port", "Where the bot's own web server listens, always on 127.0.0.1. The login proxy sits in front of it.", "8088", K_INT, S_CONFIG, NULL, bot_on},
     [F_WEB_KEY] = {"web_key", "Dashboard key", "Shared secret between the proxy and the bot. Empty = keep the one from an earlier install, or make a random one.", "", K_SECRET, S_CONFIG, NULL, bot_on},
@@ -536,6 +542,15 @@ int cfg_check(const cfg *c, int f, char *err, size_t cap)
     case F_BOT_NAME:
         if (!*v || strlen(v) > 32 || !envval_ok(v)) snprintf(err, cap, "1-32 plain characters");
         break;
+    case F_OWNER_NAME:
+        if (strlen(v) > 32 || !envval_ok(v)) snprintf(err, cap, "up to 32 plain characters");
+        break;
+    case F_TIMEZONE:
+        if (strlen(v) > 40 || strspn(v, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-/") != strlen(v)) snprintf(err, cap, "a name like Europe/Berlin");
+        break;
+    case F_TALK_CHANNELS:
+        if (!channel_ids_ok(v)) snprintf(err, cap, "one or more Discord ids (17-20 digits) separated by commas");
+        break;
     case F_DASH_USER:
         if (!user_ok(v)) snprintf(err, cap, "lowercase letters, digits, _ - . only");
         break;
@@ -673,7 +688,50 @@ const char *ENV_MANAGED = "DISCORD_TOKEN ALLOWED_GUILD_ID OWNER_ID DEEPSEEK_API_
                           "VISION_PROVIDER VISION_BASE_URL VISION_API_KEY HELPER_PROVIDER HELPER_BASE_URL HELPER_API_KEY HELPER_MODEL IMAGE_URL WHISPER_URL TTS_URL "
                           "WHISPER_PROVIDER WHISPER_BASE_URL WHISPER_API_KEY WHISPER_MODEL TTS_PROVIDER TTS_BASE_URL TTS_API_KEY TTS_MODEL IMAGE_PROVIDER IMAGE_BASE_URL IMAGE_API_KEY IMAGE_MODEL "
                           "WHISPER_HOTWORDS TTS_VOICE HF_HOME WHISPER_DEVICE WHISPER_COMPUTE LLM_TIMEOUT DECIDE_TIMEOUT CONTEXT_TOKENS KEEP_WARM PIPER_DIR IMAGE_CHECKPOINT CINDER_ROOT CINDER_UI "
-                          "WEB_KEY WEB_PORT WEB_BIND BASE_PATH WEB_OWNER_USER CINDER_DESKTOP CINDER_AVATAR DESKTOP_DISPLAY SCREEN_DISPLAY CINDER_BRIDGE CINDER_BRIDGE_BIND CINDER_BRIDGE_PORT CINDER_BRIDGE_TOKEN";
+                          "WEB_KEY WEB_PORT WEB_BIND BASE_PATH WEB_OWNER_USER CINDER_DESKTOP CINDER_SHELL CINDER_AVATAR BOT_NAME OWNER_NAME BOT_TIMEZONE DESKTOP_DISPLAY SCREEN_DISPLAY CINDER_BRIDGE CINDER_BRIDGE_BIND CINDER_BRIDGE_PORT CINDER_BRIDGE_TOKEN";
+
+static const char *TOOL_GROUPS_SAFE = "shell,desktop,games,messaging,profile";
+static const char *TOOL_GROUPS_ALL = "web,pictures,voice,memory,shell,desktop,games,messaging,profile,avatar,watch,moods,helper,reactions,context";
+
+const char *tools_off_list(int preset) { return preset == 1 ? TOOL_GROUPS_SAFE : preset == 2 ? TOOL_GROUPS_ALL : ""; }
+
+int tools_off_preset(const char *list)
+{
+    for (int i = 1; i <= 2; i++)
+        if (!strcmp(list, tools_off_list(i))) return i;
+    return 0;
+}
+
+int channel_ids_ok(const char *s)
+{
+    int n = 0;
+    char id[VAL_CAP];
+    for (const char *p = s; *p;) {
+        while (*p == ' ' || *p == ',') p++;
+        size_t len = strcspn(p, ", ");
+        if (!len) break;
+        if (len >= sizeof(id)) return 0;
+        memcpy(id, p, len);
+        id[len] = 0;
+        if (!snowflake_ok(id)) return 0;
+        n++;
+        p += len;
+    }
+    return n > 0;
+}
+
+const char *channel_ids_join(const char *s, char *out, size_t cap)
+{
+    size_t o = 0;
+    for (const char *p = s; *p && o + 1 < cap; p++) {
+        if (*p == ' ' || *p == ',') {
+            if (o && out[o - 1] != ',' && p[strspn(p, ", ")]) out[o++] = ',';
+        } else
+            out[o++] = *p;
+    }
+    out[o] = 0;
+    return out;
+}
 
 static void kv(sbuf *b, const char *k, const char *v) { sb_addf(b, "%s=%s\n", k, v ? v : ""); }
 
@@ -774,6 +832,14 @@ void render_env(const cfg *c, const char *prefix, const model_list *ml, sbuf *ou
             kv(out, "IMAGE_CHECKPOINT", tmp);
         }
     }
+    if (strcmp(cfg_get(c, F_BOT_NAME), FIELDS[F_BOT_NAME].def)) kv(out, "BOT_NAME", cfg_get(c, F_BOT_NAME));
+    if (cfg_get(c, F_OWNER_NAME)[0]) kv(out, "OWNER_NAME", cfg_get(c, F_OWNER_NAME));
+    if (cfg_get(c, F_TIMEZONE)[0]) kv(out, "BOT_TIMEZONE", cfg_get(c, F_TIMEZONE));
+    if (cfg_int(c, F_TALK_WHERE) == 1) {
+        char ids[VAL_CAP];
+        kv(out, "CHANNELS_ONLY", channel_ids_join(cfg_get(c, F_TALK_CHANNELS), ids, sizeof(ids)));
+    }
+    if (cfg_int(c, F_TOOLS) > 0) kv(out, "TOOLS_OFF", tools_off_list(cfg_int(c, F_TOOLS)));
     snprintf(tmp, sizeof(tmp), "%s/app", prefix);
     kv(out, "CINDER_ROOT", tmp);
     snprintf(tmp, sizeof(tmp), "%s/cs/ui", prefix);
@@ -784,6 +850,7 @@ void render_env(const cfg *c, const char *prefix, const model_list *ml, sbuf *ou
     kv(out, "BASE_PATH", "/cinder");
     kv(out, "WEB_OWNER_USER", cfg_get(c, F_DASH_USER));
     kv(out, "CINDER_DESKTOP", cfg_on(c, F_DESKTOP) ? "on" : "off");
+    kv(out, "CINDER_SHELL", cfg_on(c, F_DESKTOP) ? "on" : "off");
     kv(out, "CINDER_AVATAR", cfg_on(c, F_AVATAR) ? "on" : "off");
     if (cfg_on(c, F_DESKTOP)) {
         kv(out, "DESKTOP_DISPLAY", ":2");

@@ -225,6 +225,12 @@ class Picking(Base):
         t.wait("leave cinder.env")
         self.assertNotIn("System packages", t.screen.text())
 
+    def test_settings_step_asks_about_her(self):
+        t = self.term("--test", "--tui", "--goto-step", "4", h=40)
+        t.wait("Settings")
+        for label in ("Her name", "Your name", "Her time zone", "Where she talks", "Tools she may use"):
+            t.wait(label)
+
     def test_container(self):
         t = self.term("--test", "--tui", w=100, h=40)
         t.wait("Hi! This")
@@ -271,6 +277,31 @@ class Answers(Base):
             self.assertIn(want, r.stdout)
         self.assertNotIn(TOKEN, r.stdout + r.stderr)
         self.assertNotIn("== Voice for text to speech", r.stdout)
+
+    def test_her_settings(self):
+        a = self.file("bot_name=Luna\nowner_name=Alex\ntimezone=Asia/Tokyo\nguild_id=123456789012345678\ntalk_where=Only some channels\ntalk_channels=100000000000000005, 100000000000000006\ntools=Safe only\n")
+        r = self.plain("--test", "--answers", a, "--yes", env={"CINDER_ANSWER_DISCORD_TOKEN": TOKEN})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for want in ("BOT_NAME=Luna", "OWNER_NAME=Alex", "BOT_TIMEZONE=Asia/Tokyo", "CHANNELS_ONLY=100000000000000005,100000000000000006", "TOOLS_OFF=shell,desktop,games,messaging,profile", "CINDER_SHELL=off", "config init --env"):
+            self.assertIn(want, r.stdout)
+        r = self.plain("--test", "--answers", self.file("tools=No tools\n"), "--yes")
+        self.assertIn("TOOLS_OFF=web,pictures", r.stdout)
+        r = self.plain("--test", "--answers", self.file("bot=yes\n"), "--yes")
+        for gone in ("OWNER_NAME=", "CHANNELS_ONLY=", "TOOLS_OFF="):
+            self.assertNotIn(gone, r.stdout)
+
+    def test_her_settings_mistakes(self):
+        for text, want in [("talk_where=Only some channels\n", "Her channels"), ("talk_where=Only some channels\ntalk_channels=general\n", "Discord ids"), ("timezone=Europe Berlin\n", "Europe/Berlin"), ("tools=everything and more\n", "tools takes one of")]:
+            with self.subTest(text):
+                r = self.plain("--test", "--answers", self.file(text), "--yes")
+                self.assertEqual(r.returncode, 2, r.stdout)
+                self.assertIn(want, r.stderr)
+
+    def test_headless_writes_shell_off(self):
+        r = self.plain("--test", "--gpu", "none", "--yes")
+        self.assertIn("CINDER_DESKTOP=off\nCINDER_SHELL=off", r.stdout)
+        r = self.plain("--test", "--gpu", "amd", "--answers", self.file("desktop=yes\nsudoers=yes\n"), "--yes")
+        self.assertIn("CINDER_DESKTOP=on\nCINDER_SHELL=on", r.stdout)
 
     def test_mistakes(self):
         for text, want in [("nope=1\n", "line 1: there is no setting called nope"), ("bot=yes\nchannel=nightly\n", "line 2: channel takes one of"), ("hello\n", "expected key=value"), ("tts=maybe\n", "yes or no")]:

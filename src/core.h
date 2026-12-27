@@ -33,7 +33,7 @@ enum {
     F_PROFILE, F_RAM, F_VRAM, F_ROCM, F_VULKAN, F_ROCM_INSTALL, F_LLM_BE, F_STT_BE, F_IMG_BE,
     F_OLLAMA, F_STT, F_TTS, F_IMAGE, F_BROWSER, F_DESKTOP, F_AVATAR, F_VNC, F_SUDOERS,
     F_M_CHAT_MODE, F_M_CHAT, F_M_VISION_MODE, F_M_VISION, F_M_STT_MODE, F_M_STT, F_M_TTS_MODE, F_M_TTS, F_M_IMAGE_MODE, F_M_IMAGE,
-    F_DISCORD_TOKEN, F_OWNER_ID, F_GUILD_ID, F_BOT_NAME, F_PERSONA,
+    F_DISCORD_TOKEN, F_OWNER_ID, F_GUILD_ID, F_BOT_NAME, F_OWNER_NAME, F_TIMEZONE, F_TALK_WHERE, F_TALK_CHANNELS, F_TOOLS, F_PERSONA,
     F_WEB_PORT, F_WEB_KEY, F_DEEPSEEK, F_BRIDGE_PORT, F_BRIDGE_TOKEN, F_REGEN,
     F_AP_CHAT, F_AP_VISION, F_AP_STT, F_AP_TTS, F_AP_IMAGE, F_AP_HELPER,
     F_AU_CHAT, F_AU_VISION, F_AU_STT, F_AU_TTS, F_AU_IMAGE, F_AU_HELPER,
@@ -125,6 +125,10 @@ int au_minutes(const cfg *c);
 void render_update_units(const cfg *c, const char *prefix, sbuf *service, sbuf *timer);
 const char *cfg_run_user(const cfg *c);
 
+const char *tools_off_list(int preset);
+int tools_off_preset(const char *list);
+int channel_ids_ok(const char *s);
+const char *channel_ids_join(const char *s, char *out, size_t cap);
 int token_check(const char *tok, char *app_id, size_t cap);
 int snowflake_ok(const char *s);
 int envval_ok(const char *s);
@@ -198,7 +202,7 @@ int model_value_field(int kind);
 int model_enabled(const cfg *c, int kind);
 
 typedef struct {
-    char os[96], id[32], pm[16], arch[32], cpu[128], gpu[128], python[16], user[64], sudo[16], systemd[8], home[256], de[48], display[16], lan_ip[64], vendor[16];
+    char tz[64], os[96], id[32], pm[16], arch[32], cpu[128], gpu[128], python[16], user[64], sudo[16], systemd[8], home[256], de[48], display[16], lan_ip[64], vendor[16];
     int xfce, xfce_running, dm, headless, rocm, vulkan;
     char gfx[32], vk_name[128], version_id[16], codename[32], amd_name[160];
     int gfx_guessed, rocm_card;

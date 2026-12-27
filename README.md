@@ -102,9 +102,20 @@ The steps are the same everywhere:
 - XFCE, but only if you turn on her desktop features. If the target runs another desktop, the installer offers to add XFCE next to it and never removes what is there. Headless servers get XFCE on a virtual display. Everything else installs without XFCE.
 - A Discord bot token, your server id and your user id.
 
+## Her settings
+
+The Settings step asks a few things about her, with the defaults filled in:
+
+- **Her name** (`bot_name`, default Cinder) and **Your name** (`owner_name`). Leave your name empty and she calls her owner ned.
+- **Her time zone** (`timezone`), taken from the machine you install on. Empty leaves her on America/Chicago.
+- **Where she talks** (`talk_where`): everywhere in her server, or only in the channels you list in `talk_channels`, separated by commas.
+- **Tools she may use** (`tools`): Everything, Safe only (no commands, desktop, games, messaging or profile changes) or No tools.
+
+Only what you picked goes into `cinder.env`. Everywhere and Everything write nothing, so you can still set those in `cinder.toml`, because a setting in `cinder.env` wins over that file. When it's done the last screen shows the command that makes a `cinder.toml` for the rest, see cinder's `docs/CUSTOMIZE.md`. Installing again keeps your own lines in `cinder.env`, and a `TOOLS_OFF` or `CHANNELS_ONLY` you wrote by hand stays unless you pick a new value for it.
+
 ## Installing on a server
 
-A plain server without a desktop is fine. Her desktop and the browser extension are off unless you turn them on, and without them no XFCE and no X server gets installed. The installer writes `CINDER_DESKTOP=off` and starts her with the desktop, terminal and game tools switched off. To add them later, run the installer again, pick Change its settings and turn on Her desktop. Her avatar is only a page on the dashboard, so it stays on (**Her avatar** turns it off).
+A plain server without a desktop is fine. Her desktop and the browser extension are off unless you turn them on, and without them no XFCE and no X server gets installed. The installer writes `CINDER_DESKTOP=off` and `CINDER_SHELL=off`, so she starts with the desktop, terminal and game tools switched off. Turning on Her desktop writes both as `on`. To add them later, run the installer again, pick Change its settings and turn on Her desktop. Her avatar is only a page on the dashboard, so it stays on (**Her avatar** turns it off).
 
 - **Root or not.** Logged in as root it needs no sudo. As a normal user it asks for your sudo password once and forgets it afterwards.
 - **Any terminal.** It works over SSH, on the Linux console and on a serial console, with or without colours and UTF-8. The smallest size is 40x12. Resizing is fine, and Ctrl-C always gives you your terminal back.
@@ -154,6 +165,7 @@ CINDER_ANSWER_DISCORD_TOKEN=... CINDER_ANSWER_DASH_PASS=... sh install.sh --answ
 
 - The easiest way to get a file is `--write-answers my-answers`: click through once and use what it saved. It lists every key with your choice.
 - Yes/no keys take `yes` or `no`. Choices take the start of the name you see in the installer, or its number.
+- `bot_name`, `owner_name`, `timezone`, `talk_where` (`Everywhere` or `Only some channels`, then `talk_channels=100000000000000005,100000000000000006`) and `tools` (`Everything`, `Safe only` or `No tools`) are the settings from [Her settings](#her-settings).
 - `chat_server`, `vision_server`, `stt_server`, `tts_server` and `image_server` point a part at a server you already have.
 - Tokens and passwords can go in the file (then `chmod 600` it), in `CINDER_ANSWER_<KEY>` like above, or in another file with `discord_token_file=/path`.
 - Anything you leave out gets its default. A typo stops it before it changes anything.

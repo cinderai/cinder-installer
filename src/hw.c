@@ -81,24 +81,26 @@ static const char PROBE[] =
     "for n in cinder cinder-cs; do u=/etc/systemd/system/$n.service; if [ -r \"$u\" ]; then echo \"other=$u\"; break; fi; done\n"
     "ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p' | head -n1)\n"
     "[ -n \"$ip\" ] || ip=$(hostname -I 2>/dev/null | cut -d' ' -f1)\n"
-    "echo \"lan_ip=$ip\"\n";
+    "echo \"lan_ip=$ip\"\n"
+    "tz=$(timedatectl show -p Timezone --value 2>/dev/null); [ -n \"$tz\" ] || tz=$(cat /etc/timezone 2>/dev/null); [ -n \"$tz\" ] || tz=$(readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||')\n"
+    "echo \"tz=$tz\"\n";
 
 const char *hw_probe_script(void) { return PROBE; }
 
 static const char FAKE_GPU[] =
     "os=Ubuntu 24.04 LTS (test mode, made up)\nid=ubuntu debian\npm=apt-get\narch=x86_64\ncpu=Example CPU 8 cores\ncores=8\nram_mb=32000\n"
     "disk_mb=200000\ngpu=Example GPU 12 GB\nvram_mb=12288\nnvidia=1\nvendor=nvidia\npython=3.12\nuser=example\nhome=/home/example\nsudo=pass\nsystemd=1\n"
-    "xfce_running=0\nxfce=0\nde=GNOME\ndisplay=wayland\ndm=1\nlan_ip=192.0.2.10\n";
+    "xfce_running=0\nxfce=0\nde=GNOME\ndisplay=wayland\ndm=1\nlan_ip=192.0.2.10\ntz=Europe/Berlin\n";
 
 static const char FAKE_CPU[] =
     "os=Debian 13 (test mode, made up, no GPU)\nid=debian\npm=apt-get\narch=x86_64\ncpu=Example CPU 4 cores\ncores=4\nram_mb=16000\n"
     "disk_mb=120000\ngpu=\nvram_mb=0\nnvidia=0\nvendor=\npython=3.13\nuser=example\nhome=/home/example\nsudo=pass\nsystemd=1\n"
-    "xfce_running=0\nxfce=0\nde=\ndisplay=none\ndm=0\nlan_ip=192.0.2.20\n";
+    "xfce_running=0\nxfce=0\nde=\ndisplay=none\ndm=0\nlan_ip=192.0.2.20\ntz=Europe/Berlin\n";
 
 static const char FAKE_AMD[] =
     "os=Ubuntu 24.04 LTS (test mode, made up, AMD GPU)\nid=ubuntu debian\npm=apt-get\narch=x86_64\ncpu=Example CPU 8 cores\ncores=8\nram_mb=32000\n"
     "disk_mb=200000\ngpu=Example Radeon 16 GB\nvram_mb=0\nnvidia=0\npython=3.12\nuser=example\nhome=/home/example\nsudo=pass\nsystemd=1\n"
-    "xfce_running=0\nxfce=1\nde=XFCE\ndisplay=x11\ndm=1\nlan_ip=192.0.2.30\namd_vram_mb=16368\n"
+    "xfce_running=0\nxfce=1\nde=XFCE\ndisplay=x11\ndm=1\nlan_ip=192.0.2.30\ntz=Europe/Berlin\namd_vram_mb=16368\n"
     "@@lspci\n03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 21 [Radeon RX 6800] (rev c1)\n"
     "@@rocminfo\n  Name:                    AMD Example CPU\n  Name:                    gfx1030\n  Marketing Name:          AMD Radeon RX 6800\n"
     "@@vulkan\n\tdeviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU\n\tdeviceName         = AMD Radeon RX 6800 (RADV NAVI21)\n@@end\n";
@@ -106,7 +108,7 @@ static const char FAKE_AMD[] =
 static const char FAKE_INTEL[] =
     "os=Fedora Linux 43 (test mode, made up, Intel GPU)\nid=fedora\npm=dnf\narch=x86_64\ncpu=Example CPU 12 cores\ncores=12\nram_mb=16000\n"
     "disk_mb=150000\ngpu=Example Intel graphics\nvram_mb=0\nnvidia=0\npython=3.13\nuser=example\nhome=/home/example\nsudo=pass\nsystemd=1\n"
-    "xfce_running=0\nxfce=0\nde=\ndisplay=none\ndm=0\nlan_ip=192.0.2.40\n"
+    "xfce_running=0\nxfce=0\nde=\ndisplay=none\ndm=0\nlan_ip=192.0.2.40\ntz=Europe/Berlin\n"
     "@@lspci\n00:02.0 VGA compatible controller: Intel Corporation Meteor Lake-P [Intel Arc Graphics] (rev 08)\n"
     "@@rocminfo\n@@vulkan\n\tdeviceName         = Intel(R) Arc(tm) Graphics (MTL)\n\tdeviceType         = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU\n"
     "\tdeviceName         = llvmpipe (LLVM 19.1.7, 256 bits)\n\tdeviceType         = PHYSICAL_DEVICE_TYPE_CPU\n@@end\n";
@@ -114,7 +116,7 @@ static const char FAKE_INTEL[] =
 static const char FAKE_AMD_NOROCM[] =
     "os=Ubuntu 24.04 LTS (test mode, made up, AMD GPU without ROCm)\nid=ubuntu debian\nversion_id=24.04\ncodename=noble\npm=apt-get\narch=x86_64\ncpu=Example CPU 8 cores\ncores=8\nram_mb=32000\n"
     "disk_mb=200000\ngpu=Example Radeon 16 GB\nvram_mb=0\nnvidia=0\npython=3.12\nuser=example\nhome=/home/example\nsudo=pass\nsystemd=1\n"
-    "xfce_running=0\nxfce=1\nde=XFCE\ndisplay=x11\ndm=1\nlan_ip=192.0.2.31\namd_vram_mb=16368\n"
+    "xfce_running=0\nxfce=1\nde=XFCE\ndisplay=x11\ndm=1\nlan_ip=192.0.2.31\ntz=Europe/Berlin\namd_vram_mb=16368\n"
     "@@lspci\n03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 32 [Radeon RX 7700 XT / 7800 XT] (rev c8)\n"
     "@@rocminfo\n@@vulkan\n\tdeviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU\n\tdeviceName         = AMD Radeon RX 7800 XT (RADV NAVI32)\n@@end\n";
 
@@ -313,6 +315,7 @@ int hw_parse(const char *text, hw *h)
             else if (!strcmp(k, "de")) put(h->de, sizeof(h->de), v);
             else if (!strcmp(k, "display")) put(h->display, sizeof(h->display), v);
             else if (!strcmp(k, "lan_ip")) put(h->lan_ip, sizeof(h->lan_ip), v);
+            else if (!strcmp(k, "tz")) put(h->tz, sizeof(h->tz), v);
             else if (!strcmp(k, "version_id")) put(h->version_id, sizeof(h->version_id), v);
             else if (!strcmp(k, "codename")) put(h->codename, sizeof(h->codename), v);
             else if (!strcmp(k, "vendor")) {
