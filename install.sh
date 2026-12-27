@@ -75,7 +75,11 @@ bootstrap() {
   mkdir -p "$(dirname "$dest")"
   new=$(mktemp -d "$dest.XXXXXX")
   say "downloading the installer ($branch) to $dest"
-  if ! fetch "$url" "$new/i.tar.gz" || ! tar -xzf "$new/i.tar.gz" -C "$new"; then
+  if ! fetch "$url" "$new/i.tar.gz" 2>/dev/null && [ -z "${CINDER_INSTALLER_URL:-}" ] && command -v gh >/dev/null 2>&1; then
+    say "that needs a login, trying your gh account"
+    gh api "repos/cinderai/cinder-installer/tarball/$branch" > "$new/i.tar.gz" 2>/dev/null || rm -f "$new/i.tar.gz"
+  fi
+  if [ ! -s "$new/i.tar.gz" ] || ! tar -xzf "$new/i.tar.gz" -C "$new"; then
     rm -rf "$new"
     die "could not download $url"
   fi
