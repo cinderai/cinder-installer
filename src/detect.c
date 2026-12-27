@@ -1,4 +1,4 @@
-#define _DEFAULT_SOURCE
+#define _GNU_SOURCE
 #include <ctype.h>
 #include <glob.h>
 #include <stdio.h>
