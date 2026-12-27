@@ -225,6 +225,21 @@ class Picking(Base):
         t.wait("leave cinder.env")
         self.assertNotIn("System packages", t.screen.text())
 
+    def test_container(self):
+        t = self.term("--test", "--tui", w=100, h=40)
+        t.wait("Hi! This")
+        t.key("enter")
+        t.wait("Servers found")
+        t.key("home", "tab", "left")
+        t.wait("A container on this machine")
+        t.wait("Servers found")
+        t.key("n")
+        t.wait("Step 2 of 7: Models")
+        t.wait("Voice                                       off")
+        t.key("n", "n", "n")
+        t.wait("Build and start her")
+        self.assertNotIn("System packages", t.screen.text())
+
     def test_write_answers(self):
         out = os.path.join(self.tmp.name, "answers")
         t = self.term("--test", "--tui", "--write-answers", out, "--goto-step", "7")

@@ -127,7 +127,9 @@ The installer notices an existing Cinder and asks what to do:
 
 ### Containers
 
-**A container on this machine** under Install on is for Docker or Podman. It downloads the container files from the cinder repo and shows the command that starts her. If the channel you picked has no container files yet, it says so and stops.
+Under Install on, pick **A container on this machine** to run her with Docker or Podman. The installer downloads cinder and cinder-ui, writes `container/cinder.env` with your answers and starts her with cinder's own `container/run.sh`. Chat, vision and speech to text can run in containers next to her. Her voice and pictures need a server or an online provider, and there is no desktop in a container.
+
+Afterwards `sh container/run.sh update`, `logs` and `stop` do the rest. [Running Cinder in a container](https://github.com/cinderai/cinder/blob/main/docs/CONTAINERS.md) has the details.
 
 ## Without any questions
 

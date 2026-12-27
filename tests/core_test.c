@@ -1722,7 +1722,7 @@ static void test_reinstall(void)
     CHECK(!cfg_check(&c, F_DISCORD_TOKEN, err, sizeof(err)));
     cfg_set(&c, F_TARGET, "2");
     tasks_build(&c, &h, &ml, &tl);
-    CHECK(tl.n == 1 && !strcmp(tl.t[0].id, "container") && write_and_check_sh("container", tl.t[0].script.s));
+    CHECK(tl.n == 3 && write_and_check_sh("box1", tl.t[0].script.s) && write_and_check_sh("box2", tl.t[1].script.s) && write_and_check_sh("box3", tl.t[2].script.s));
     tasks_free(&tl);
 
     cfg_defaults(&c);
