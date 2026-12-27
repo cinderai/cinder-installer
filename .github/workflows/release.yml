@@ -39,7 +39,8 @@ jobs:
           arch=$(uname -m)
           mkdir -p dist
           strip build/cinder-installer
-          tar -C build -czf "dist/cinder-installer-linux-$arch.tar.gz" cinder-installer
+          cp LICENSE THIRD-PARTY-NOTICES.md build/
+          tar -C build -czf "dist/cinder-installer-linux-$arch.tar.gz" cinder-installer LICENSE THIRD-PARTY-NOTICES.md
           cd dist && sha256sum "cinder-installer-linux-$arch.tar.gz" > "cinder-installer-linux-$arch.tar.gz.sha256" && cat ./*.sha256
       - name: Publish
         run: |

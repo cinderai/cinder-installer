@@ -253,6 +253,7 @@ Everything goes into one folder (`/srv/cinder` by default). You can run the serv
 For the chat model, vision model, speech to text, voice and picture model you get four buttons:
 
 - **Download our default.** On an NVIDIA GPU: chat `huihui_ai/qwen3-abliterated:8b`, vision `qwen2.5vl:3b`, Whisper `small`, Piper `en_GB-jenny_dioco-medium`, pictures Animagine XL 4.0. On a CPU: chat `qwen3:4b` (or `qwen3:1.7b` with little RAM), vision `moondream`, Whisper `base`, the same Piper voice, pictures SD Turbo. On AMD and Intel GPUs the defaults are sized to the VRAM.
+  The 8B chat model is an uncensored ("abliterated") community build of Qwen3. Its refusals were mostly removed, so it stays in character and doesn't lecture people, but it will also say things the normal one won't. Her own filters for slurs and picture prompts still run. If you don't want that, choose "Qwen3 8B (stock)" from the preset list, or put `qwen3:8b` in `LOCAL_MODEL` in `cinder.env` later (and `ollama pull` it).
 - **Point to a path.** A file already on the target. A `.gguf` for chat or vision gets imported into Ollama. Speech to text takes a faster-whisper model folder, the voice is a Piper `.onnx` with its `.onnx.json`, and pictures take an SDXL `.safetensors`.
 - **Choose from the preset list.** A short list of models that work, with download size and the VRAM or RAM each needs. Each one is marked as fitting, slow on a CPU, too big, or needs an NVIDIA GPU. The list is [`models.json`](models.json). Each entry has `id`, `kind`, `source`, `name`, `url`, `size_mb`, `vram_mb`, `ram_mb`, `cpu_ok`, `cpu_default`, `default` and `note`. Picture models also have `steps`, `cfg_scale` and `gguf` (GGUF models only run on stable-diffusion.cpp). A weekly GitHub Action checks that every download link still answers.
 
@@ -383,4 +384,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-GPL-3.0, see [LICENSE](LICENSE). `vendor/goome.h` is goome, also GPL-3.0.
+GPL-3.0, see [LICENSE](LICENSE). `vendor/goome.h` is goome, also GPL-3.0, with some Wayland protocol code in it ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
+
+The models and voices it downloads have their own licenses, and a few are non-commercial. [This page](https://github.com/cinderai/cinder/blob/main/docs/LICENSES.md) lists them all. The default voice is Jenny (Dioco).
