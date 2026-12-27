@@ -33,7 +33,7 @@ void render_caddyfile(const cfg *c, const char *hash, sbuf *out)
 {
     int a = cfg_int(c, F_ACCESS), l = cfg_int(c, F_LOGIN), h = cfg_int(c, F_HTTPS);
     const char *port = cfg_get(c, F_PROXY_PORT);
-    sb_addf(out, "{\n\tadmin off\n\tpersist_config off\n\t%s\n}\n\n", a == A_LAN && h == H_SELF ? "auto_https disable_redirects\n\tskip_install_trust" : "auto_https off");
+    sb_addf(out, "{\n\tadmin off\n\t%s\n}\n\n", a == A_LAN && h == H_SELF ? "auto_https disable_redirects\n\tskip_install_trust" : "auto_https off");
     if (a == A_LAN && h == H_SELF) sb_addf(out, "https://%s:%s {\n\ttls internal\n", cfg_get(c, F_LAN_IP), port);
     else if (a == A_LAN && h == H_OWN) sb_addf(out, "https://:%s {\n\ttls %s %s\n", port, cfg_get(c, F_CERT), cfg_get(c, F_CERT_KEY));
     else if (a == A_LAN) sb_addf(out, "http://:%s {\n", port);
@@ -223,7 +223,7 @@ void access_tasks(const cfg *c, const hw *h, const char *prefix, const char *ru,
         sb_add(&t->script, "WEB_KEY=dummy caddy validate --config \"$P/proxy/Caddyfile\" --adapter caddyfile >/dev/null 2>&1 || fail \"the generated Caddyfile does not validate\"\n");
         units_prelude(&t->script, c);
         sb_add(&t->script, "PYV=\n");
-        task_unit(&t->script, c, "cinder-proxy", "Cinder dashboard login (Caddy)", "", "EnvironmentFile=@P@/cinder.env\nEnvironment=XDG_DATA_HOME=@P@/proxy/data\nExecStart=/usr/bin/env caddy run --config @P@/proxy/Caddyfile --adapter caddyfile\n", a != A_LAN);
+        task_unit(&t->script, c, "cinder-proxy", "Cinder dashboard login (Caddy)", "", "EnvironmentFile=@P@/cinder.env\nEnvironment=XDG_DATA_HOME=@P@/proxy/data\nEnvironment=XDG_CONFIG_HOME=@P@/proxy/config\nExecStart=/usr/bin/env caddy run --config @P@/proxy/Caddyfile --adapter caddyfile\n", a != A_LAN);
         sb_add(&t->script, "$SC daemon-reload\n$SC enable cinder-proxy >/dev/null 2>&1\n$SC restart cinder-proxy || fail \"the proxy did not start\"\n");
         if (a == A_LAN && sys)
             sb_addf(&t->script, "if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q active; then echo \"note: ufw is on, allow your LAN only: ufw allow from <your LAN>/24 to any port %s proto tcp\"; fi\n"
