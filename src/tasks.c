@@ -452,7 +452,7 @@ static void update_tasks(const cfg *c, const char *prefix, const char *ru, task_
     does(t, "leave cinder.env, the dashboard login, the keys, the models and her memories alone%s", "");
 }
 
-static void container_tasks(const cfg *c, const hw *h, const model_list *ml, const char *prefix, task_list *out)
+static void container_tasks(const cfg *c, const hw *h, const char *prefix, task_list *out)
 {
     task *t = task_add(out, "container", "Cinder in a container", 0);
     if (!t) return;
@@ -469,10 +469,10 @@ static void container_tasks(const cfg *c, const hw *h, const model_list *ml, con
                         "if [ -z \"$F\" ]; then rm -rf \"$S\"; fail \"the %s branch of cinder has no container files yet. Nothing was changed. Pick This machine, or try again when they are out\"; fi\n",
             branch, branch);
     doesf(t, "download the %s branch of cinder and look for its container files. If they are not published yet it stops there and changes nothing", branch);
-    sbuf env = {0};
-    render_env(c, prefix, ml, &env);
-    (void)env;
-    sb_free(&env);
+    sb_add(&t->script, "if [ -e \"$P/container\" ]; then mv \"$P/container\" \"$P/container.bak-$(date +%Y%m%d-%H%M%S)\"; fi\nmv \"$S/src\" \"$P/container\"; rm -rf \"$S\"\n"
+                       "say \"the container files are in $P/container\"\n"
+                       "echo \"The installer does not start the container itself yet. Read the notes next to $F, then: cd $P/container && $DC -f $F up -d\"\n");
+    doesf(t, "put them in %s/container and show the command that starts her (it does not start the container itself yet)", prefix);
 }
 
 static void seed_switches(const cfg *c, task *t)
@@ -509,7 +509,7 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
     int sys = !cfg_user_units(c), bot = cfg_on(c, F_BOT);
     task *t;
     if (cfg_container(c)) {
-        container_tasks(c, h, ml, prefix, out);
+        container_tasks(c, h, prefix, out);
         return;
     }
     if (cfg_updating(c)) {

@@ -162,7 +162,7 @@ int app_probe(app *a, sbuf *out)
         cfg_set(&a->c, F_PREFIX, a->h.found);
         cfg_set(&a->c, F_UNITS, a->h.old_user ? "1" : "0");
         if (a->h.found_user[0]) cfg_set(&a->c, F_SVC_USER, a->h.found_user);
-        if (!had && a->done[0]) cfg_set(&a->c, F_EXISTING, "1");
+        if (!had && a->done[0] && !a->given[F_EXISTING]) cfg_set(&a->c, F_EXISTING, "1");
     }
     snprintf(num, sizeof(num), "%d", a->h.ram_mb);
     cfg_set(&a->c, F_RAM, num);

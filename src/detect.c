@@ -67,7 +67,7 @@ static const char SCAN_PY[] =
     "    host, port, near = job\n"
     "    t = time.monotonic()\n"
     "    try:\n"
-    "        socket.create_connection((host, port), 0.8 if near else 0.35).close()\n"
+    "        socket.create_connection((host, port), 1 if near else 0.5).close()\n"
     "        ms = max(1, round((time.monotonic() - t) * 1000))\n"
     "        hit = tell(host, port, 2.5)\n"
     "    except (OSError, http.client.HTTPException, ValueError):\n"
@@ -84,7 +84,7 @@ static const char SCAN_PY[] =
     "else:\n"
     "    jobs = [('127.0.0.1', p, 1) for p in PORTS]\n"
     "if EXTRA: PORTS.clear()\n"
-    "with ThreadPoolExecutor(160) as pool:\n"
+    "with ThreadPoolExecutor(200) as pool:\n"
     "    for line in pool.map(look, jobs):\n"
     "        if line: print(line)\n"
     "print('@@DONE')\n";

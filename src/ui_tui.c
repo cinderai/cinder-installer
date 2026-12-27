@@ -418,7 +418,7 @@ static void step_fields(tui *t, int step)
 static void servers_view(tui *t)
 {
     app *a = t->a;
-    char line[300], net[32];
+    char line[300];
     gap(t);
     say(t, BOLD, "Servers found");
     if (!a->found.n) say(t, DIM, a->scanned ? "  nothing that Cinder knows is running on that machine" : "  not checked yet");
@@ -429,10 +429,6 @@ static void servers_view(tui *t)
         snprintf(r->a, sizeof(r->a), "  %-13s %s", s->state == ST_READY ? "ready" : s->state == ST_LOGIN ? "needs a login" : "can't use it", line);
         r->style = s->state == ST_READY ? GOOD : DIM;
     }
-    if (!app_scan_net(a, net, sizeof(net))) {
-        snprintf(line, sizeof(line), "Look on the local network too (%s.0/24)", net);
-        act_row(t, A_LAN_SCAN, 0, line, a->lan_scanned ? "done, again?" : "a few seconds");
-    }
 }
 
 static void target_view(tui *t)
@@ -440,7 +436,7 @@ static void target_view(tui *t)
     app *a = t->a;
     cfg *c = &a->c;
     hw *h = &a->h;
-    char line[400], d[400], w[2000];
+    char line[400], d[400], w[2000], net[32];
     field_row(t, F_TARGET);
     if (cfg_remote(c)) {
         ssh_host hs[2];
@@ -455,8 +451,12 @@ static void target_view(tui *t)
     }
     act_row(t, A_CHECK, 0, a->have_hw ? "Check the machine again" : "Check the machine", a->have_hw ? "" : "nothing is changed");
     if (!a->have_hw) return;
+    if (!cfg_container(c) && !cfg_updating(c) && !app_scan_net(a, net, sizeof(net))) {
+        snprintf(line, sizeof(line), "Look for servers on the local network (%s.0/24)", net);
+        act_row(t, A_LAN_SCAN, 0, line, a->lan_scanned ? "done, again?" : "");
+    }
     gap(t);
-    snprintf(line, sizeof(line), "#%s%s%s", h->os, h->virt[0] ? ", virtual machine: " : "", h->virt);
+    snprintf(line, sizeof(line), "#%s%s%s", h->os, h->virt[0] ? ", inside " : "", h->virt);
     say(t, N, line);
     snprintf(line, sizeof(line), "  %s, %d cores, %d MB RAM, %d MB free disk", h->cpu[0] ? h->cpu : "CPU", h->cores, h->ram_mb, h->disk_mb);
     say(t, N, line);
@@ -801,9 +801,9 @@ static int edit(tui *t, const char *title, const char *help, char *buf, size_t c
             box(t, &x, &y, &w, &h, title);
             const char *p = help;
             for (int i = 0; i < hl; i++) p += wrap(p, w - 4, line, sizeof(line)), text(t, y + 1 + i, x + 2, w - 4, DIM, line);
-            int iw = w - 4, ey = y + h - 4, cps = 0, cur = 0;
+            int iw = w - 4, ey = y + h - 4, cur = 0;
             for (size_t i = 0; b[i]; i++)
-                if (((unsigned char)b[i] & 0xc0) != 0x80) cps++, cur += i < at;
+                if (((unsigned char)b[i] & 0xc0) != 0x80) cur += i < at;
             int skip = cur >= iw ? cur - iw + 1 : 0, k = 0;
             fill(t, ey, x + 2, iw, EDIT, ' ');
             for (const char *q = b; *q && k - skip < iw; k++) {
@@ -1467,6 +1467,12 @@ int run_tui(app *a)
         check_machine(t);
         while (!t->quit && a->step < a->goto_step && a->step < S_REVIEW) enter(t, step_from(&a->c, a->step, 1));
     }
+    build(t);
+    for (int i = 0; !t->button && i < t->rn; i++)
+        if (selectable(&t->r[i])) {
+            t->sel = i;
+            break;
+        }
     int r = loop(t), step = a->step;
     if (t->run_on && !t->run.finished) ex_stop(&a->ex, &t->run.j);
     int fails = t->run.verify && t->run.finished ? t->run.fails : 0;

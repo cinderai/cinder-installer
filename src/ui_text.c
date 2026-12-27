@@ -747,8 +747,14 @@ int run_unattended(app *a)
         sb_clear(&o);
     }
     printf("Checking the machine...\n");
+    if (a->mode == EX_REAL) {
+        cfg *old = calloc(1, sizeof(*old));
+        if (old) cfg_load(old, a->state_file, NULL, a->done, sizeof(a->done));
+        free(old);
+    }
     if (app_probe(a, &o)) return refuse("", o.s ? o.s : "the machine check did not work");
     sb_free(&o);
+    a->done[0] = 0;
     print_hw(a);
     if (cfg_found(c)) printf("\nCinder already lives in %s: %s\n", cfg_get(c, F_FOUND), choice_at(FIELDS[F_EXISTING].choices, cfg_int(c, F_EXISTING), line, sizeof(line)));
     if (!cfg_get(c, F_LAN_IP)[0]) cfg_set(c, F_LAN_IP, a->h.lan_ip);

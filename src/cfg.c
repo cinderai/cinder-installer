@@ -78,7 +78,7 @@ const field FIELDS[F_COUNT] = {
     [F_SUDO_PASS] = {"sudo_pass", "sudo password", "Leave empty if sudo needs no password or you log in as root. Never saved or logged.", "", K_SECRET, S_TARGET, NULL, NULL},
     [F_ENGINE] = {"engine", "Container engine", "Automatic takes Docker when it is there, Podman otherwise.", "0", K_CHOICE, S_TARGET, "Automatic|Docker|Podman", in_container},
     [F_FOUND] = {"found", "Cinder already here", "", "", K_TEXT, S_TARGET, NULL, hidden},
-    [F_EXISTING] = {"existing", "Cinder is already installed here", "Update keeps cinder.env, the logins and every key exactly as they are and only brings in the newest version of each part. Change settings walks through the steps again: the tokens and keys you leave empty stay the same, and settings the installer does not know are kept too.", "0", K_CHOICE, S_TARGET, "Update it, keep every setting|Change its settings", found_old},
+    [F_EXISTING] = {"existing", "What to do with it", "Update keeps cinder.env, the logins and every key exactly as they are and only brings in the newest version of each part. Change settings walks through the steps again: the tokens and keys you leave empty stay the same, and settings the installer does not know are kept too.", "0", K_CHOICE, S_TARGET, "Update it, keep every setting|Change its settings", found_old},
     [F_PROFILE] = {"profile", "Hardware profile", "Picked from what the check found, change it if you like. Every part works in every profile, only the speed changes.", "0", K_CHOICE, S_TARGET, "NVIDIA GPU (CUDA)|No GPU (CPU only)|AMD GPU (ROCm or Vulkan)|Intel GPU (Vulkan)", NULL},
     [F_RAM] = {"ram", "RAM", "", "0", K_INT, S_TARGET, NULL, hidden},
     [F_VRAM] = {"vram", "VRAM", "", "0", K_INT, S_TARGET, NULL, hidden},
@@ -672,7 +672,7 @@ const char *ENV_MANAGED = "DISCORD_TOKEN ALLOWED_GUILD_ID OWNER_ID DEEPSEEK_API_
                           "VISION_PROVIDER VISION_BASE_URL VISION_API_KEY HELPER_PROVIDER HELPER_BASE_URL HELPER_API_KEY HELPER_MODEL IMAGE_URL WHISPER_URL TTS_URL "
                           "WHISPER_PROVIDER WHISPER_BASE_URL WHISPER_API_KEY WHISPER_MODEL TTS_PROVIDER TTS_BASE_URL TTS_API_KEY TTS_MODEL IMAGE_PROVIDER IMAGE_BASE_URL IMAGE_API_KEY IMAGE_MODEL "
                           "WHISPER_HOTWORDS TTS_VOICE HF_HOME WHISPER_DEVICE WHISPER_COMPUTE LLM_TIMEOUT DECIDE_TIMEOUT CONTEXT_TOKENS KEEP_WARM PIPER_DIR IMAGE_CHECKPOINT CINDER_ROOT CINDER_UI "
-                          "WEB_KEY WEB_PORT WEB_BIND BASE_PATH WEB_OWNER_USER DESKTOP_DISPLAY SCREEN_DISPLAY CINDER_BRIDGE CINDER_BRIDGE_BIND CINDER_BRIDGE_PORT CINDER_BRIDGE_TOKEN";
+                          "WEB_KEY WEB_PORT WEB_BIND BASE_PATH WEB_OWNER_USER CINDER_DESKTOP DESKTOP_DISPLAY SCREEN_DISPLAY CINDER_BRIDGE CINDER_BRIDGE_BIND CINDER_BRIDGE_PORT CINDER_BRIDGE_TOKEN";
 
 static void kv(sbuf *b, const char *k, const char *v) { sb_addf(b, "%s=%s\n", k, v ? v : ""); }
 
@@ -782,6 +782,7 @@ void render_env(const cfg *c, const char *prefix, const model_list *ml, sbuf *ou
     kv(out, "WEB_BIND", "127.0.0.1");
     kv(out, "BASE_PATH", "/cinder");
     kv(out, "WEB_OWNER_USER", cfg_get(c, F_DASH_USER));
+    kv(out, "CINDER_DESKTOP", cfg_on(c, F_DESKTOP) ? "on" : "off");
     if (cfg_on(c, F_DESKTOP)) {
         kv(out, "DESKTOP_DISPLAY", ":2");
         kv(out, "SCREEN_DISPLAY", ":2");
