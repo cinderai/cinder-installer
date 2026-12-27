@@ -1,12 +1,11 @@
 #!/bin/sh
 set -eu
 
-here=$(cd "$(dirname "$0")" && pwd)
-cd "$here"
+main() {
 
 build_only=0
 check=0
-want_text=0
+yes=0
 safe=0
 prebuilt=0
 channel=stable
@@ -27,7 +26,7 @@ for a in "$@"; do
     --test|--dry-run) safe=1 ;;
     --build-only) build_only=1 ;;
     --check) check=1 ;;
-    --text) want_text=1 ;;
+    --yes|-y) yes=1 ;;
   esac
 done
 
@@ -51,12 +50,52 @@ fi
 
 ask() {
   printf '%s [y/N] ' "$1"
+  if [ "$yes" = 1 ]; then say yes; return 0; fi
   ans=
   if [ -t 0 ]; then read -r ans || ans=
   elif [ -r /dev/tty ]; then read -r ans < /dev/tty || ans=
   fi
   case "$ans" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
+
+fetch() {
+  if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$2" "$1"
+  elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
+  else die "curl or wget is needed to download the installer"; fi
+}
+
+bootstrap() {
+  branch=$ichannel
+  [ "$branch" = stable ] && branch=main
+  dest=${CINDER_INSTALLER_DIR:-${HOME:-/tmp}/.local/share/cinder-installer}
+  url=${CINDER_INSTALLER_URL:-https://github.com/cinderai/cinder-installer/archive/refs/heads/$branch.tar.gz}
+  if [ -e "$dest" ] && [ ! -f "$dest/src/main.c" ]; then die "$dest is something else, move it away or set CINDER_INSTALLER_DIR"; fi
+  command -v tar >/dev/null 2>&1 || die "tar is needed to unpack the installer"
+  command -v gzip >/dev/null 2>&1 || die "gzip is needed to unpack the installer"
+  mkdir -p "$(dirname "$dest")"
+  new=$(mktemp -d "$dest.XXXXXX")
+  say "downloading the installer ($branch) to $dest"
+  if ! fetch "$url" "$new/i.tar.gz" || ! tar -xzf "$new/i.tar.gz" -C "$new"; then
+    rm -rf "$new"
+    die "could not download $url"
+  fi
+  set -- "$new"/*/install.sh "$@"
+  got=$(dirname "$1")
+  shift
+  if [ ! -f "$got/src/main.c" ]; then rm -rf "$new"; die "that download is not the installer"; fi
+  rm -rf "$dest"
+  mv "$got" "$dest"
+  rm -rf "$new"
+  if (: < /dev/tty) 2>/dev/null; then exec sh "$dest/install.sh" "$@" < /dev/tty; fi
+  exec sh "$dest/install.sh" "$@" < /dev/null
+}
+
+here=
+case "$0" in
+  */*|install.sh) if [ -f "$(dirname "$0")/src/main.c" ]; then here=$(cd "$(dirname "$0")" && pwd); fi ;;
+esac
+if [ -z "$here" ]; then bootstrap "$@"; fi
+cd "$here"
 
 pm=
 for p in apt-get dnf pacman zypper apk xbps-install; do
@@ -212,22 +251,7 @@ if [ "$build_only" = 1 ]; then
   exit 0
 fi
 
-has_lib() {
-  (ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null) | grep -q "$1"
+exec ./build/cinder-installer "$@"
 }
 
-text=$want_text
-if [ "$text" = 0 ]; then
-  if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-    say "no display here, using the text wizard"
-    text=1
-  elif ! has_lib libX11.so.6 && ! has_lib libwayland-client.so.0; then
-    say "no X11 or Wayland libraries, using the text wizard"
-    text=1
-  fi
-fi
-
-if [ "$text" = 1 ] && [ "$want_text" = 0 ]; then
-  exec ./build/cinder-installer --text "$@"
-fi
-exec ./build/cinder-installer "$@"
+main "$@"

@@ -34,13 +34,28 @@ jobs:
         run: python3 -m unittest discover -s updater -v
       - name: Build with clang and warnings as errors
         run: |
-          for f in src/util.c src/cfg.c src/models.c src/hw.c src/exec.c src/tasks.c src/access.c src/app.c src/ui_text.c src/ui_gui.c src/main.c tests/core_test.c; do
+          for f in src/util.c src/cfg.c src/models.c src/hw.c src/exec.c src/detect.c src/tasks.c src/access.c src/app.c src/answers.c src/ui_text.c src/ui_tui.c src/ui_gui.c src/main.c tests/core_test.c; do
             clang -std=c99 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -Ivendor -Isrc -fsyntax-only "$f"
           done
       - name: Text wizard in test mode, start to finish
         run: |
           (printf '\n\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text > walk.txt
           grep -q "TEST MODE: nothing was changed" walk.txt
+      - name: Terminal version in a pty, stub servers and answers files
+        run: python3 -m unittest discover -s tests -v
+      - name: The pipe install in every shell
+        run: |
+          sudo apt-get install -y -q zsh fish dash >/dev/null
+          mkdir -p "$RUNNER_TEMP/web"
+          git archive --prefix=cinder-installer/ HEAD | gzip > "$RUNNER_TEMP/web/i.tar.gz"
+          cp install.sh "$RUNNER_TEMP/web/"
+          python3 -m http.server 9000 --bind 127.0.0.1 --directory "$RUNNER_TEMP/web" >/dev/null 2>&1 &
+          sleep 1
+          export CINDER_INSTALLER_URL=http://127.0.0.1:9000/i.tar.gz
+          for s in sh dash bash zsh fish; do
+            CINDER_INSTALLER_DIR="$RUNNER_TEMP/$s" $s -c 'curl -fsSL http://127.0.0.1:9000/install.sh | sh -s -- --test --yes' > pipe.txt 2>&1 || { cat pipe.txt; exit 1; }
+            grep -q "TEST MODE: nothing was changed" pipe.txt
+          done
       - name: Channel flags
         run: |
           if sh install.sh --build-only --channel nightly; then echo "a bad channel was accepted"; exit 1; fi

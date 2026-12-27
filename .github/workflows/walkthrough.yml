@@ -66,7 +66,7 @@ jobs:
         if: matrix.shell == 'sh' && matrix.gpu == 'nvidia'
         run: |
           sh install.sh --build-only
-          (for i in $(seq 36); do printf '\n'; done; printf '3\n\ny\n2\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu nvidia > au.txt
+          (for i in $(seq 37); do printf '\n'; done; printf '3\n\ny\n2\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu nvidia > au.txt
           grep -q "Auto-update: on, every 30 minutes, follows dev. Every installed part" au.txt
           grep -q "enable --now cinder-update.timer" au.txt
           grep -q "AUTO_UPDATE_ENABLED=1" au.txt
@@ -79,7 +79,7 @@ jobs:
         if: matrix.shell == 'sh' && matrix.gpu == 'amd'
         run: |
           sh install.sh --build-only
-          (printf '\n\n\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu amd-norocm > rocm.txt
+          (printf '\n\n\n\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu amd-norocm > rocm.txt
           grep -q "chip gfx1101 (from its name). It is on ROCm's supported list" rocm.txt
           grep -q "== AMD ROCm" rocm.txt
           grep -q "repo.radeon.com/amdgpu-install/latest/ubuntu/noble" rocm.txt
@@ -92,7 +92,7 @@ jobs:
         if: matrix.shell == 'sh'
         run: |
           sh install.sh --build-only
-          (printf '\n\n\n'; for i in $(seq 14); do printf '\n'; done; printf '4\n1\n\n\ny\n\n4\n1\n\nn\n\n\n2\n1\n\n\nsk-test-example-key\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu ${{ matrix.gpu }} > api.txt
+          (printf '\n\n\n\n'; for i in $(seq 14); do printf '\n'; done; printf '4\n1\n\n\ny\n\n4\n1\n\nn\n\n\n2\n1\n\n\nsk-test-example-key\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu ${{ matrix.gpu }} > api.txt
           grep -q "API: Ollama on another machine" api.txt
           grep -q "API: DeepSeek" api.txt
           grep -q "OLLAMA_URL=http://192.0.2.30:11434" api.txt
