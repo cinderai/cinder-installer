@@ -9,9 +9,10 @@ sh install.sh --check
 sh install.sh --test
 sh install.sh --test --gpu none
 sh install.sh --test --gpu amd
+python3 -m unittest discover -s tests
 ```
 
-The first one builds and runs the unit tests. The other two walk through every screen without touching the machine, once as an NVIDIA box and once with no GPU.
+The first one builds and runs the unit tests. The next three walk through every screen without touching the machine. The last one drives the terminal version through a pty at several sizes and lets it find stub servers on 127.0.77.x.
 
 ## How the code is laid out
 
@@ -24,7 +25,9 @@ The first one builds and runs the unit tests. The other two walk through every s
 - `src/exec.c`: the only place that starts processes, locally or over ssh. In `--test` it refuses to start anything.
 - `shims/`: small stdlib-only Python servers that give whisper.cpp and stable-diffusion.cpp the HTTP API Cinder already speaks. `python3 -m unittest discover -s shims -v` tests them against stub backends.
 - `updater/`: the POSIX sh auto-updater the installer puts on the target. `python3 -m unittest discover -s updater -v` runs it against a stub GitHub, dashboard and systemctl.
-- `src/ui_gui.c` and `src/ui_text.c`: the window and the text wizard. Keep logic out of them.
+- `src/detect.c`: looks for Ollama and other servers, and reads your ssh hosts.
+- `src/answers.c`: the answers file for installs without questions.
+- `src/ui_gui.c`, `src/ui_tui.c` and `src/ui_text.c`: the window, the full-screen terminal version and the plain questions. Keep logic out of them, it belongs in `src/app.c`.
 
 ## Rules
 

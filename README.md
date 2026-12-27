@@ -2,15 +2,41 @@
 
 A guided installer for Cinder, the Discord cat girl. It walks you through every step and puts her on a Linux machine, either the one you run it on or another one over SSH. When it finishes, she is running with your settings.
 
+## Install
+
+Paste this on the machine she should live on, or on your own computer if you want to install her on another one over SSH:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cinderai/cinder-installer/main/install.sh | sh
+```
+
+It is the same line in bash, zsh, fish and dash. If you would rather look at the code first, clone it and run it from there:
+
 ```sh
 git clone https://github.com/cinderai/cinder-installer; cd cinder-installer; sh install.sh
 ```
 
-That line works the same in bash, zsh, fish, dash and plain sh. In nushell or PowerShell, run the three commands one at a time.
+If there is a display you get a window. On a server, over SSH, or when the window can't open, the same steps run full screen in your terminal. Nothing is installed until you say so on the Review step.
 
-Flags go on the end: `sh install.sh --test`, `sh install.sh --text`, `sh install.sh --dry-run`, `sh install.sh --channel beta`.
+Flags go on the end. With the first line that looks like `| sh -s -- --tui`, with the second one it is `sh install.sh --tui`.
 
-`install.sh` checks for a C compiler. If there is none, it offers the prebuilt installer from the latest release (checksum checked), or asks before installing a compiler with sudo. Then it builds the installer (a few seconds) and opens the window. Over plain SSH, or with no display, you get the same steps as a text wizard.
+| flag | what it does |
+|---|---|
+| `--gui` | only the window, and a clear error when it can't open |
+| `--tui` | the terminal version, even when there is a display |
+| `--text` | plain questions one after the other, for screen readers and very basic terminals |
+| `--answers FILE` | takes your answers from a file, see [Without any questions](#without-any-questions) |
+| `--yes` | asks nothing and installs with the answers and the defaults |
+| `--write-answers FILE` | saves what you picked, without the passwords and tokens |
+| `--test` | click through everything, nothing is installed or changed |
+| `--dry-run` | checks the real machine, then only prints the commands |
+| `--channel stable\|beta\|dev` | which version to install |
+| `--prebuilt` | skips compiling and downloads the ready-made installer |
+| `--fresh` | forgets the answers from last time |
+
+`-tui`, `-gui` and `-text` work too.
+
+The first line puts the installer in `~/.local/share/cinder-installer`. It is a small C program, so it gets compiled first, which takes about half a minute. If there is no compiler, it offers the prebuilt one (checksum checked) or asks before it installs a compiler.
 
 ## What it looks like
 
@@ -20,6 +46,37 @@ Flags go on the end: `sh install.sh --test`, `sh install.sh --text`, `sh install
 | ![access](docs/access.png) | ![install](docs/install.png) |
 | ![done](docs/done.png) | ![error row](docs/error.png) |
 | ![channel](docs/channel.png) | |
+
+This is the terminal version in test mode, picking who does the chatting:
+
+```
+ Cinder installer 0.1.0                                                   TEST MODE
+ Step 3 of 9: Models                       ##############..........................
+────────────────────────────────────────────────────────────────────────────────────
+  Pick where each part runs: a server you already have, or installed here.
+
+▸ Chat                          install Qwen3 4B, 2600 MB
+  Vision    ┌─ Chat ───────────────────────────────────────────────────┐
+  Speech to │ 1  Use Ollama at 127.0.0.1:11434, 1 ms, 2 models         │
+  Voice     │ 2  Use Ollama at 192.0.2.30:11434, 3 ms, 3 models        │, 65 MB
+  Pictures  │ 3  Install it here: Qwen3 4B, 2600 MB                    │
+  Helper for│ 4  Install another model from the list                   │
+            │ 5  Use a model file that is already on the machine       │
+  With these│ 6  Type the address of a server                          │ MB of RAM
+  at the bus│ 7  Use an online provider with an API key                │
+  - CPU only│ 8  Turn chat and vision off                              │ives her
+    longer t│ Enter or a number picks, Esc back                        │
+            └──────────────────────────────────────────────────────────┘
+
+────────────────────────────────────────────────────────────────────────────────────
+  [ Continue ]
+
+
+
+ Up/Down move  Enter change  Tab button  n next  Esc back  ? help  q quit
+```
+
+The steps are the same everywhere:
 
 ```
  Welcome > Target > What to install > Models > Settings > Access > Channel > Review > Install > Verify > Done
@@ -44,6 +101,63 @@ Flags go on the end: `sh install.sh --test`, `sh install.sh --text`, `sh install
 - A GPU is optional, see the next section. NVIDIA, AMD and Intel all work, and so does no GPU at all.
 - XFCE, but only if you turn on her desktop features. If the target runs another desktop, the installer offers to add XFCE next to it and never removes what is there. Headless servers get XFCE on a virtual display. Everything else installs without XFCE.
 - A Discord bot token, your server id and your user id.
+
+## Installing on a server
+
+A plain server without a desktop is fine. Her desktop, browser and avatar extras are off unless you turn them on, and without them no XFCE and no X server gets installed. The installer sets `CINDER_DESKTOP=off` and starts her with the desktop, terminal and game tools switched off. You can turn those on later in her dashboard.
+
+- **Root or not.** Logged in as root it needs no sudo. As a normal user it asks for your sudo password once and forgets it afterwards.
+- **Any terminal.** It works over SSH, on the Linux console and on a serial console, with or without colours and UTF-8. The smallest size is 40x12. Resizing is fine, and Ctrl-C always gives you your terminal back.
+- **Virtual machines.** No GPU passthrough needed. A virtual graphics card counts as no GPU, so the models run on the CPU or on another machine.
+
+### Servers you already have
+
+The Target step looks at the machine itself for things she can use: Ollama and its models, Cinder's speech, voice and picture services, and OpenAI-compatible servers like llama.cpp, vLLM or LM Studio. If you ask it to, it also looks through the local network. That is one quick connection to 11 ports on each of the 254 addresses, takes a few seconds, and only works on private networks. The search runs on the target and needs python3 there.
+
+On the Models step each part then lists the servers that fit, with how fast they answered. Press the number to use one, pick a local install, or type an address. ComfyUI and the Stable Diffusion WebUI are listed when they are there, but Cinder can't use them.
+
+For an SSH install, the terminal version can also pick the machine from your `~/.ssh/config`. Hosts behind a jump host don't work yet.
+
+### She is already installed
+
+The installer notices an existing Cinder and asks what to do:
+
+- **Update it** brings in the newest version of every part and leaves `cinder.env`, the logins and the keys alone. It uses the same updater as auto-update, so it waits while she is in a call and rolls back if she does not come up.
+- **Change its settings** goes through the steps again, filled in with what is there now. Tokens and passwords you leave empty stay the same, and so does everything you added to `cinder.env` yourself.
+
+### Containers
+
+**A container on this machine** under Install on is for Docker or Podman. It downloads the container files from the cinder repo and shows the command that starts her. If the channel you picked has no container files yet, it says so and stops.
+
+## Without any questions
+
+Write the answers down in a file, one `key=value` per line:
+
+```
+guild_id=123456789012345678
+owner_id=234567890123456789
+image=no
+chat_server=192.0.2.30:11434
+vision_server=192.0.2.30:11434
+am_chat=qwen3:8b
+am_vision=qwen2.5vl:3b
+access=Local network
+```
+
+```sh
+CINDER_ANSWER_DISCORD_TOKEN=... CINDER_ANSWER_DASH_PASS=... sh install.sh --answers my-answers --yes
+```
+
+(In fish, put `env` in front of that line.)
+
+- The easiest way to get a file is `--write-answers my-answers`: click through once and use what it saved. It lists every key with your choice.
+- Yes/no keys take `yes` or `no`. Choices take the start of the name you see in the installer, or its number.
+- `chat_server`, `vision_server`, `stt_server`, `tts_server` and `image_server` point a part at a server you already have.
+- Tokens and passwords can go in the file (then `chmod 600` it), in `CINDER_ANSWER_<KEY>` like above, or in another file with `discord_token_file=/path`.
+- Anything you leave out gets its default. A typo stops it before it changes anything.
+- Over SSH to a new machine it stops and shows the host key. Add the right one as `trust_host=SHA256:...`.
+- When she is already installed, it updates her. Add `existing=Change` to apply the answers instead.
+- It ends with 0 when everything works, 1 when a step or a check failed, and 2 when an answer is missing or wrong.
 
 ## Hardware profiles
 
@@ -193,7 +307,6 @@ All four cinderai repos use the same branches: work goes feature branch -> PR in
   - Every command goes through one executor that refuses to start any process in test mode, and the unit tests check that with trap programs on the PATH.
 - `--gpu none|nvidia|amd|amd-norocm|intel`, with `--test`, pretends the machine has that GPU (or none), so you can walk every profile.
 - `--dry-run` checks the real machine (read only), then prints every install command into the log instead of running it.
-- `--text` gives you the text wizard even when there is a display. Colours follow `NO_COLOR`.
 - `--prebuilt` skips compiling and fetches the prebuilt installer from the latest release (or the newest beta or dev prerelease with `--channel`).
 - `--channel stable|beta|dev` and `--installer-channel stable|beta|dev` pick the release channel, see above. They work with `--test`.
 - `--fresh` ignores answers saved from an earlier run.
@@ -205,7 +318,7 @@ All four cinderai repos use the same branches: work goes feature branch -> PR in
 - Answers are saved as you go in `~/.local/state/cinder-installer/state.env`. Passwords and tokens are never saved. Run it again and it picks up where you stopped.
 - Every command and its output goes to `~/.local/state/cinder-installer/install.log`, with every password and token replaced by `****`.
 - A failed step stops with Retry and Skip buttons.
-- Nothing is ever removed. `cinder.env` is backed up before it is replaced. The dashboard key and the bridge token are kept from the earlier install unless you ask for new ones, and it tells you when the extension needs the new bridge token.
+- Nothing is ever removed. `cinder.env` is backed up before it is replaced, and an update does not touch it. The dashboard key and the bridge token are kept from the earlier install unless you ask for new ones, and it tells you when the extension needs the new bridge token.
 - Before installing, it checks that no other Cinder on the machine uses the same bot token (two bots on one token fight over every message) and that the ports are free.
 - Over SSH:
   - It opens one connection and reuses it for every step.
@@ -214,7 +327,9 @@ All four cinderai repos use the same branches: work goes feature branch -> PR in
 
 ## Troubleshooting
 
-- **"no window could be opened"**: it falls back to the text wizard by itself. Same steps.
+- **"no window could be opened"**: it goes on in the terminal by itself. Same steps.
+- **"there is no terminal to ask you anything here"**: it runs somewhere without a keyboard, like a cron job or `docker exec` without `-it`. Use `--answers FILE --yes`.
+- **"this login has no systemd user session"**: pick System services on the What to install step.
 - **She does not log in**: check the token and the server id, and turn on the Message Content and Server Members intents in the developer portal. Then `journalctl -u cinder-bot -n 80` (add `--user` for user services).
 - **Speech to text does not start**: on NVIDIA `nvidia-smi` must work. On AMD and Intel, `vulkaninfo --summary` must list the GPU (install your distro's Mesa Vulkan drivers), and `journalctl -u cinder-whispercpp` tells you why. You can always move it to the CPU on the Target step.
 - **Ollama runs on the CPU on an AMD or Intel GPU**: `journalctl -u ollama | grep -i 'inference compute'` shows the backend. Check `vulkaninfo --summary`, and on AMD with ROCm check `rocminfo`.
@@ -240,7 +355,7 @@ sh install.sh --check
 
 `--build-only` builds `build/cinder-installer`. `--check` builds it and runs the unit tests, no display needed.
 
-- **Code:** plain C99 with [goome](https://github.com/goome-ui/c-goome) for the window (`vendor/goome.h`, one header). `src/` has the core (steps, the local and SSH executor, config and proxy/tunnel writers, model presets, hardware and desktop checks) and two thin front ends, `ui_gui.c` and `ui_text.c`.
+- **Code:** plain C99 with [goome](https://github.com/goome-ui/c-goome) for the window (`vendor/goome.h`, one header). `src/` has the core (steps, the local and SSH executor, config and proxy/tunnel writers, model presets, hardware and desktop checks) and three thin front ends, `ui_gui.c`, `ui_tui.c` and `ui_text.c`.
 - **GitHub Actions:**
   - pushes and PRs to `dev`, `beta` and `main`: build, unit tests, shellcheck, the channel flags and a secret scan
   - weekly and on main: the `--test` walkthrough in sh, dash, bash, zsh and fish, with both `--gpu` overrides and a mix of stable, beta and dev channels
