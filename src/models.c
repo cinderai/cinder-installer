@@ -699,7 +699,7 @@ int api_check(const cfg *c, const provider_list *l, int kind, char *err, size_t 
     if (kind >= PK_STT && kind <= PK_IMAGE && !p->port[kind] && !*m) return snprintf(err, cap, "needs a model name"), 0;
     if (kind == PK_HELPER && strcmp(p->id, "deepseek") && !*m) return snprintf(err, cap, "needs a model name"), 0;
     int kf = api_key_field(kind);
-    if (!strcmp(p->key, "required") && kf >= 0 && !cfg_get(c, kf)[0] && !cfg_test_mode && (kind != PK_VISION || api_key_shown(c, kind))) return snprintf(err, cap, "needs the %s API key", p->label), 0;
+    if (!strcmp(p->key, "required") && kf >= 0 && !cfg_get(c, kf)[0] && !cfg_test_mode && !cfg_found(c) && (kind != PK_VISION || api_key_shown(c, kind))) return snprintf(err, cap, "needs the %s API key", p->label), 0;
     if (kind == PK_TTS && !p->port[kind] && strcmp(p->id, "openai") && !cfg_get(c, F_AV_TTS)[0]) return snprintf(err, cap, "needs a voice name"), 0;
     return 1;
 }

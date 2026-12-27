@@ -351,7 +351,8 @@ void units_prelude(sbuf *b, const cfg *c)
         return;
     }
     sb_add(b, "UD=\"$HOME/.config/systemd/user\"\nmkdir -p \"$UD\"\nexport XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"\nSC=\"systemctl --user\"\n"
-              "if command -v loginctl >/dev/null 2>&1; then loginctl enable-linger \"$(id -un)\" 2>/dev/null || sudo -n loginctl enable-linger \"$(id -un)\" 2>/dev/null || echo \"warning: could not turn on lingering, services stop when you log out (run: sudo loginctl enable-linger $(id -un))\"; fi\n");
+              "if command -v loginctl >/dev/null 2>&1; then loginctl enable-linger \"$(id -un)\" 2>/dev/null || sudo -n loginctl enable-linger \"$(id -un)\" 2>/dev/null || echo \"warning: could not turn on lingering, services stop when you log out (run: sudo loginctl enable-linger $(id -un))\"; fi\n"
+              "i=0; while ! systemctl --user show-environment >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 20 ] || { echo \"ERROR: this login has no systemd user session, pick System services instead\" >&2; exit 1; }; sleep 0.5; done\n");
 }
 
 void rocm_task(const cfg *c, const hw *h, const char *prefix, const char *ru, task_list *out)
@@ -423,6 +424,82 @@ void xfce_task(const cfg *c, const hw *h, task *t)
     does(t, "keep the current desktop installed, nothing is removed%s", "");
 }
 
+static void update_tasks(const cfg *c, const char *prefix, const char *ru, task_list *out)
+{
+    int sys = !cfg_user_units(c);
+    task *t = task_add(out, "update", "Update Cinder", sys);
+    if (!t) return;
+    task_header(&t->script, c, prefix, ru);
+    sb_add(&t->script, "[ -f \"$P/cinder.env\" ] || fail \"there is no cinder.env in $P. Go back and pick Change its settings to finish that install\"\n"
+                       "for x in curl python3 tar sha256sum; do command -v $x >/dev/null 2>&1 || fail \"$x is missing, install it and press retry\"; done\n"
+                       "before=$(sha256sum \"$P/cinder.env\")\nmkdir -p \"$P/updater\" \"$P/update-state\"\n");
+    char path[700];
+    snprintf(path, sizeof(path), "%s/../updater/cinder-update.sh", shim_dir);
+    sbuf f = {0}, au = {0};
+    if (read_file(path, &f)) sb_addf(&t->script, "fail \"the installer is missing %s\"\n", path);
+    else sb_addf(&t->script, "cat > \"$P/updater/cinder-update.sh\" <<'CINDER_UPDATER_END'\n%sCINDER_UPDATER_END\nchmod 755 \"$P/updater/cinder-update.sh\"\n", f.s);
+    render_autoupdate(c, prefix, &au);
+    sb_addf(&t->script, "if [ ! -f \"$P/auto-update.env\" ]; then\ncat > \"$P/auto-update.env\" <<'CINDER_AU_END'\n%sCINDER_AU_END\nchmod 600 \"$P/auto-update.env\"\nfi\n", au.s);
+    sb_free(&f);
+    sb_free(&au);
+    if (!sys) sb_add(&t->script, "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"\n");
+    gh_token(&t->script, c);
+    sb_add(&t->script, "r=0; CINDER_UPDATE_ENV=\"$P/auto-update.env\" sh \"$P/updater/cinder-update.sh\" --now || r=$?\n"
+                       "[ \"$before\" = \"$(sha256sum \"$P/cinder.env\")\" ] || fail \"cinder.env changed during the update, that should not happen: look at the backups in $P\"\n"
+                       "[ $r = 0 ] || exit $r\nsay \"cinder.env is unchanged\"\n");
+    doesf(t, "bring in the newest version of every part in %s, on the channel it already follows", prefix);
+    does(t, "wait if she is in a call, playing or training, restart her once, and roll back if she does not come up%s", "");
+    does(t, "leave cinder.env, the dashboard login, the keys, the models and her memories alone%s", "");
+}
+
+static void container_tasks(const cfg *c, const hw *h, const model_list *ml, const char *prefix, task_list *out)
+{
+    task *t = task_add(out, "container", "Cinder in a container", 0);
+    if (!t) return;
+    task_header(&t->script, c, prefix, h->user);
+    const char *branch = channel_branch(channel_of(c, CP_BOT));
+    int e = cfg_int(c, F_ENGINE);
+    sb_addf(&t->script, "S=\"$P/staging\"\nE=%s\n", e == 1 || (e == 0 && h->docker) ? "docker" : "podman");
+    sb_add(&t->script, "command -v \"$E\" >/dev/null 2>&1 || fail \"$E is not installed\"\n"
+                       "if \"$E\" compose version >/dev/null 2>&1; then DC=\"$E compose\"; elif [ \"$E\" = podman ] && command -v podman-compose >/dev/null 2>&1; then DC=podman-compose; else fail \"$E has no compose command, install it first\"; fi\n"
+                       "mkdir -p \"$S\" || fail \"cant write to $P, pick a folder you own (like ~/cinder) or run this as root\"\n");
+    gh_token(&t->script, c);
+    sb_addf(&t->script, "gh_tarball cinderai/cinder \"$S/cinder-src.tar.gz\" %s\nunpack \"$S/cinder-src.tar.gz\" \"$S/src\"\nF=\n"
+                        "for n in compose.yaml compose.yml docker-compose.yml docker/compose.yaml docker/compose.yml docker/docker-compose.yml container/compose.yaml container/compose.yml containers/compose.yaml containers/compose.yml deploy/container/compose.yaml deploy/container/compose.yml; do if [ -f \"$S/src/$n\" ]; then F=$n; break; fi; done\n"
+                        "if [ -z \"$F\" ]; then rm -rf \"$S\"; fail \"the %s branch of cinder has no container files yet. Nothing was changed. Pick This machine, or try again when they are out\"; fi\n",
+            branch, branch);
+    doesf(t, "download the %s branch of cinder and look for its container files. If they are not published yet it stops there and changes nothing", branch);
+    sbuf env = {0};
+    render_env(c, prefix, ml, &env);
+    (void)env;
+    sb_free(&env);
+}
+
+static void seed_switches(const cfg *c, task *t)
+{
+    sb_addf(&t->script, "python3 - \"$P/app/data\" %d <<'CINDER_PY_END'\n"
+                        "import os, sqlite3, sys\n"
+                        "folder, desktop = sys.argv[1], sys.argv[2] == '1'\n"
+                        "mark = os.path.join(folder, '.desktop-off')\n"
+                        "keys = ['desktop_on', 'shell_on', 'steam_on']\n"
+                        "os.makedirs(folder, exist_ok=True)\n"
+                        "if not desktop or os.path.exists(mark):\n"
+                        "    db = sqlite3.connect(os.path.join(folder, 'cinder.db'), timeout=20)\n"
+                        "    db.execute('CREATE TABLE IF NOT EXISTS gate_state (\\n    key TEXT PRIMARY KEY,\\n    value TEXT NOT NULL\\n)')\n"
+                        "    for k in keys:\n"
+                        "        if desktop: db.execute('DELETE FROM gate_state WHERE key=? AND value=?', (k, '0'))\n"
+                        "        else: db.execute('INSERT OR IGNORE INTO gate_state(key, value) VALUES (?, ?)', (k, '0'))\n"
+                        "    db.commit()\n    db.close()\n"
+                        "    if desktop: os.remove(mark)\n"
+                        "    else: open(mark, 'w').close()\n"
+                        "CINDER_PY_END\n", cfg_on(c, F_DESKTOP));
+    own(&t->script, c, "\"$P/app/data\"");
+    if (!cfg_on(c, F_DESKTOP)) {
+        sb_add(&t->script, "say \"her desktop, terminal and game tools start switched off\"\n");
+        does(t, "start her with the desktop, terminal and game tools switched off (this machine needs no display)%s", "");
+    }
+}
+
 void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out)
 {
     memset(out, 0, sizeof(*out));
@@ -431,6 +508,14 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
     const char *ru = cfg_user_units(c) ? (h->user[0] ? h->user : "root") : cfg_get(c, F_SVC_USER);
     int sys = !cfg_user_units(c), bot = cfg_on(c, F_BOT);
     task *t;
+    if (cfg_container(c)) {
+        container_tasks(c, h, ml, prefix, out);
+        return;
+    }
+    if (cfg_updating(c)) {
+        update_tasks(c, prefix, ru, out);
+        return;
+    }
 
     const char *cmd = pm_install_cmd(h->pm);
     pkg_list(c, h->pm, pk, sizeof(pk));
@@ -775,6 +860,13 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
         sb_add(&t->script, "umask 077\ncat > \"$P/cinder.env.new\" <<'CINDER_ENV_END'\n");
         sb_add(&t->script, env.s);
         sb_addf(&t->script, "CINDER_ENV_END\nREGEN=%d\n", cfg_on(c, F_REGEN));
+        sb_addf(&t->script, "if [ -f \"$P/cinder.env\" ]; then\n  awk -v carry=\" %s \" -v managed=\" %s \" '\n"
+                            "    function key(l) { return substr(l, 1, index(l, \"=\") - 1) }\n"
+                            "    FNR == NR { if ($0 ~ /^[A-Z][A-Z0-9_]*=/) { k = key($0); if (!(k in old)) order[++n] = k; old[k] = substr($0, length(k) + 2) } next }\n"
+                            "    /^[A-Z][A-Z0-9_]*=/ { k = key($0); seen[k] = 1; if ($0 == k \"=\" && index(carry, \" \" k \" \") && old[k] != \"\") { print k \"=\" old[k]; next } }\n"
+                            "    { print }\n"
+                            "    END { for (i = 1; i <= n; i++) if (!(order[i] in seen) && !index(managed, \" \" order[i] \" \")) print order[i] \"=\" old[order[i]] }\n"
+                            "  ' \"$P/cinder.env\" \"$P/cinder.env.new\" > \"$P/cinder.env.merge\" && mv \"$P/cinder.env.merge\" \"$P/cinder.env.new\"\nfi\n", ENV_CARRY, ENV_MANAGED);
         sb_add(&t->script, "gen() { python3 -c 'import secrets,sys; print(secrets.token_hex(int(sys.argv[1])))' \"$1\"; }\n"
                            "keep() {\n  v=$(sed -n \"s/^$1=//p\" \"$P/cinder.env.new\" | head -n1)\n  o=$(sed -n \"s/^$1=//p\" \"$P/cinder.env\" 2>/dev/null | head -n1)\n"
                            "  if [ \"$v\" = @AUTO@ ]; then if [ -n \"$o\" ] && [ \"$REGEN\" = 0 ]; then v=$o; else v=$(gen \"$2\"); fi; sed -i \"s|^$1=@AUTO@\\$|$1=$v|\" \"$P/cinder.env.new\"; fi\n"
@@ -785,6 +877,7 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
                            "mv \"$P/cinder.env.new\" \"$P/cinder.env\"\nchmod 600 \"$P/cinder.env\"\n");
         own(&t->script, c, "\"$P/cinder.env\"");
         sb_add(&t->script, "ln -sf ../cinder.env \"$P/app/cinder.env\"\nsay \"wrote $P/cinder.env (mode 600)\"\n");
+        seed_switches(c, t);
         sb_clear(&env);
         render_autoupdate(c, prefix, &env);
         sb_add(&t->script, "touch \"$P/update-ui-keep.txt\"\nif [ -f \"$P/app/persona.md.orig\" ] && ! grep -qx 'persona.md' \"$P/update-ui-keep.txt\"; then echo persona.md >> \"$P/update-ui-keep.txt\"; fi\n");
@@ -795,7 +888,7 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
         own(&t->script, c, "\"$P/auto-update.env\"");
         sb_addf(&t->script, "say \"wrote $P/auto-update.env (auto-update %s, channel %s)\"\n", cfg_on(c, F_AUTO_UPDATE) ? "on" : "off", channel_name(channel_of(c, CP_BOT)));
         sb_free(&env);
-        snprintf(tmp, sizeof(tmp), "write %s/cinder.env (mode 600, the old one is backed up if it differs, %s)", prefix, cfg_on(c, F_REGEN) ? "with fresh dashboard and bridge keys" : "keeping the dashboard and bridge keys from an earlier install");
+        snprintf(tmp, sizeof(tmp), "write %s/cinder.env (mode 600, the old one is backed up if it differs, tokens you left empty and settings of your own are kept, %s)", prefix, cfg_on(c, F_REGEN) ? "with fresh dashboard and bridge keys" : "keeping the dashboard and bridge keys from an earlier install");
         does(t, "%s", tmp);
         doesf(t, "write %s/auto-update.env for the auto-update (%s, follows the %s channel)", prefix, cfg_on(c, F_AUTO_UPDATE) ? "on" : "off", channel_name(channel_of(c, CP_BOT)));
         if (cfg_get(c, F_PERSONA)[0]) {
@@ -887,12 +980,14 @@ static void hosted_check(sbuf *b, const cfg *c, int kind)
     if (!p) return;
     int kf = api_key_field(kind);
     const char *key = kf >= 0 && api_key_shown(c, kind) ? cfg_get(c, kf) : kind == PK_VISION && api_key_shown(c, PK_CHAT) ? cfg_get(c, F_AK_CHAT) : "";
+    static const char *env_key[PK_COUNT] = {"LLM_API_KEY", "VISION_API_KEY", "WHISPER_API_KEY", "TTS_API_KEY", "IMAGE_API_KEY", "HELPER_API_KEY"};
     sbuf hdr = {0};
     api_curl_headers(p, &hdr);
     sb_add(b, "AU=");
     shq(b, cfg_get(c, F_AU_CHAT + kind));
     sb_add(b, "\nAK=");
     shq(b, key);
+    if (!*key) sb_addf(b, "\nAK=$(sed -n 's/^%s=//p' \"$P/cinder.env\" 2>/dev/null | head -n1)", env_key[kind]);
     sb_addf(b, "\nif [ -n \"$AK\" ]; then ac=$(printf '%s' \"$AK\" | curl -s -m 10 -o /dev/null -w '%%{http_code}' -K - \"$AU%s\" 2>/dev/null); else ac=$(curl -s -m 10 -o /dev/null -w '%%{http_code}' \"$AU%s\" 2>/dev/null); fi\n"
                "if [ \"$ac\" = 200 ]; then ok %s \"%s answers and takes the key\"; else bad %s \"%s answered $ac: check the address and the key\"; fi\n",
             hdr.s, p->test, p->test, PK_NAMES[kind], p->label, PK_NAMES[kind], p->label);
@@ -908,12 +1003,26 @@ void verify_build(const cfg *c, const model_list *ml, task_list *out)
     char prefix[VAL_CAP], svcs[512];
     resolve_prefix(c, NULL, prefix, sizeof(prefix));
     services_list(c, svcs, sizeof(svcs));
+    if (cfg_container(c)) {
+        t->root = 0;
+        sb_add(&t->script, "true\n");
+        does(t, "nothing to check yet%s", "");
+        return;
+    }
     sb_add(&t->script, "P=");
     shq(&t->script, cfg_get(c, F_PREFIX));
     sb_add(&t->script, "\ncase \"$P\" in \"~/\"*) P=\"$HOME/${P#\\~/}\" ;; esac\n"
                        "ok() { echo \"CHECK|$1|ok|$2\"; }\nbad() { echo \"CHECK|$1|fail|$2\"; }\n");
     if (cfg_user_units(c)) sb_add(&t->script, "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"\nSC=\"systemctl --user\"\nJ=\"journalctl --user\"\n");
     else sb_add(&t->script, "SC=systemctl\nJ=journalctl\n");
+    if (cfg_updating(c)) {
+        sb_add(&t->script, "if [ \"$SC\" = systemctl ]; then UD=/etc/systemd/system; else UD=\"$HOME/.config/systemd/user\"; fi\n"
+                           "for f in \"$UD\"/cinder-*.service; do\n  s=$(basename \"$f\" .service)\n  $SC is-enabled --quiet \"$s\" 2>/dev/null || continue\n"
+                           "  if $SC is-active --quiet \"$s\"; then ok \"$s\" \"running\"; else bad \"$s\" \"not running. Look at: $J -u $s -n 50\"; fi\ndone\n"
+                           "if [ \"$(stat -c %a \"$P/cinder.env\" 2>/dev/null)\" = 600 ]; then ok config \"cinder.env is mode 600\"; else bad config \"cinder.env is missing or not mode 600: chmod 600 $P/cinder.env\"; fi\n");
+        does(t, "check that every Cinder service on the machine runs%s", "");
+        return;
+    }
     sb_addf(&t->script, "for s in %s; do\n  if $SC is-active --quiet \"$s\"; then ok \"$s\" \"running\"; else bad \"$s\" \"not running. Look at: $J -u $s -n 50\"; fi\ndone\n", svcs);
     if (cfg_on(c, F_BOT)) {
         sb_add(&t->script, "if [ -f \"$P/cinder.env\" ] && [ \"$(stat -c %a \"$P/cinder.env\")\" = 600 ]; then ok config \"cinder.env is mode 600\"; else bad config \"cinder.env is missing or not mode 600: chmod 600 $P/cinder.env\"; fi\n"

@@ -27,7 +27,7 @@ void random_hex(char *out, int nbytes);
 enum { K_TEXT, K_SECRET, K_INT, K_BOOL, K_CHOICE };
 
 enum {
-    F_TARGET, F_HOST, F_PORT, F_USER, F_KEY, F_AUTH, F_SSH_PASS, F_SUDO_PASS,
+    F_TARGET, F_HOST, F_PORT, F_USER, F_KEY, F_AUTH, F_SSH_PASS, F_ENGINE, F_SUDO_PASS, F_FOUND, F_EXISTING,
     F_PREFIX, F_UNITS, F_SVC_USER,
     F_BOT, F_BOT_SRC, F_BOT_PATH, F_UI_SRC, F_UI_PATH, F_GH_TOKEN, F_DAVE, F_DAVE_PATH,
     F_PROFILE, F_RAM, F_VRAM, F_ROCM, F_VULKAN, F_ROCM_INSTALL, F_LLM_BE, F_STT_BE, F_IMG_BE,
@@ -88,6 +88,14 @@ int cfg_check_step(const cfg *c, int step, char *err, size_t cap, int *bad);
 int cfg_save(const cfg *c, const char *path, int step, const char *done);
 int cfg_load(cfg *c, const char *path, int *step, char *done, size_t done_cap);
 int cfg_remote(const cfg *c);
+int cfg_container(const cfg *c);
+int cfg_found(const cfg *c);
+int cfg_updating(const cfg *c);
+int step_used(const cfg *c, int step);
+int step_from(const cfg *c, int step, int dir);
+int choice_parse(const char *choices, const char *v);
+extern const char *ENV_MANAGED;
+extern const char *ENV_CARRY;
 int cfg_cpu(const cfg *c);
 int be_llm(const cfg *c);
 int be_stt(const cfg *c);
@@ -194,7 +202,8 @@ typedef struct {
     int xfce, xfce_running, dm, headless, rocm, vulkan;
     char gfx[32], vk_name[128], version_id[16], codename[32], amd_name[160];
     int gfx_guessed, rocm_card;
-    int cores, ram_mb, disk_mb, vram_mb, nvidia;
+    int cores, ram_mb, disk_mb, vram_mb, nvidia, docker, podman, compose, user_bus, old_user;
+    char virt[32], found[256], found_user[64], other[256];
 } hw;
 
 const char *hw_probe_script(void);
@@ -214,7 +223,7 @@ extern const char *shim_dir;
 enum { EX_REAL, EX_DRY, EX_TEST };
 enum { SUDO_NONE, SUDO_ROOT, SUDO_NOPASS, SUDO_PASS };
 
-#define MAX_SECRETS 16
+#define MAX_SECRETS 64
 
 typedef struct {
     int mode, remote, sudo, port, connected;
@@ -250,6 +259,8 @@ int ex_spawn(executor *e, const char *const *argv, const char *input, size_t inp
 void ex_close(executor *e);
 int ex_local(executor *e, const char *const *argv, sbuf *out);
 extern void (*ex_line_hook)(const char *line);
+extern int (*ex_tick)(void);
+void ex_stop(executor *e, job *j);
 long now_ms(void);
 
 typedef struct {
@@ -293,6 +304,37 @@ task *task_add(task_list *l, const char *id, const char *title, int root);
 void task_header(sbuf *b, const cfg *c, const char *prefix, const char *run_user);
 void shq(sbuf *b, const char *s);
 
+enum { SV_OLLAMA, SV_OPENAI, SV_WHISPER, SV_TTS, SV_IMAGE, SV_CINDER, SV_OTHER, SV_COUNT };
+enum { ST_READY, ST_LOGIN, ST_UNUSABLE };
+
+typedef struct {
+    int kind, state, ms, local;
+    char url[200], name[80], models[1400];
+} server;
+
+typedef struct {
+    server *s;
+    int n;
+} server_list;
+
+typedef struct {
+    char name[128];
+} ssh_host;
+
+int net_prefix(const char *ip, char *out, size_t cap);
+void detect_script(const char *net, const char *skip, const char *extra, sbuf *out);
+int detect_parse(const char *text, server_list *out);
+void detect_free(server_list *l);
+const char *detect_fake(int lan);
+int server_fits(const server *s, int kind);
+int server_has_model(const server *s, const char *model);
+int server_model(const server *s, const provider_list *pl, int kind, char *out, size_t cap);
+const char *server_text(const server *s, char *out, size_t cap);
+const char *server_badge(const server *s);
+int url_fix(int kind, const char *in, char *out, size_t cap);
+int ssh_hosts_parse(const char *path, ssh_host *out, int cap, int depth);
+int ssh_g_parse(const char *text, char *host, size_t hcap, char *user, size_t ucap, int *port, char *key, size_t kcap);
+
 typedef struct {
     cfg c;
     hw h;
@@ -302,6 +344,9 @@ typedef struct {
     executor ex;
     char state_dir[512], state_file[512], done[1024], test_dir[512], models_path[512];
     int channel_arg, installer_arg;
+    server_list found;
+    int scanned, lan_scanned, prefilled, yes, ack_rocm, ack_sudoers, ack_update;
+    char given[F_COUNT], answers[512], answers_out[512], trust[160];
 } app;
 
 int app_init(app *a, int mode, const char *models_path);
@@ -335,7 +380,28 @@ void runner_retry(runner *r);
 void runner_skip(runner *r);
 void runner_free(runner *r);
 
+int app_scan(app *a, int lan, const char *extra, sbuf *out);
+int app_scan_net(const app *a, char *out, size_t cap);
+int app_use_server(app *a, int kind, int idx, char *msg, size_t cap);
+void app_use_local(app *a, int kind);
+int app_use_url(app *a, int kind, const char *url, char *msg, size_t cap);
+int app_prefill(app *a);
+void prefill_parse(app *a, const char *text);
+int app_ssh_hosts(app *a, ssh_host *out, int cap);
+int app_use_ssh(app *a, const char *name, char *msg, size_t cap);
+void app_target_changed(app *a);
+int app_gate(app *a, int step, char *why, size_t cap, int *bad);
+const char *app_part_text(app *a, int kind, char *out, size_t cap);
+void app_impact(app *a, char *out, size_t cap);
+void app_review_text(app *a, sbuf *out);
+void app_done_text(app *a, sbuf *out);
+int answers_load(app *a, const char *path, char *err, size_t cap);
+int answers_save(app *a, const char *path, char *err, size_t cap);
+
 int run_text(app *a);
+int run_unattended(app *a);
+int run_tui(app *a);
+int tui_possible(char *why, size_t cap);
 int run_gui(app *a);
 
 #endif

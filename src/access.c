@@ -207,7 +207,7 @@ void access_tasks(const cfg *c, const hw *h, const char *prefix, const char *ru,
         if (l == L_PASSWORD) {
             sb_add(&t->script, "DP=");
             shq(&t->script, cfg_get(c, F_DASH_PASS));
-            sb_add(&t->script, "\nH=$(printf '%s\\n' \"$DP\" | caddy hash-password 2>/dev/null | tail -n1)\n"
+            sb_add(&t->script, "\nH=\nif [ -z \"$DP\" ]; then H=$(grep -o '\\$2[aby]\\$[^ ]*' \"$P/proxy/Caddyfile\" 2>/dev/null | head -n1); [ -n \"$H\" ] || fail \"there is no old dashboard password to keep, type a new one\"; say \"keeping the dashboard password\"; fi\n[ -n \"$H\" ] || H=$(printf '%s\\n' \"$DP\" | caddy hash-password 2>/dev/null | tail -n1)\n"
                                "case \"$H\" in '$2'*) ;; *) H=$(caddy hash-password --plaintext \"$DP\" | tail -n1) ;; esac\n"
                                "case \"$H\" in '$2'*) ;; *) fail \"caddy hash-password did not work\" ;; esac\n");
         }
@@ -246,7 +246,7 @@ void access_tasks(const cfg *c, const hw *h, const char *prefix, const char *ru,
         if (m == CF_TOKEN) {
             sb_add(&t->script, "TT=");
             shq(&t->script, cfg_get(c, F_CF_TUNNEL_TOKEN));
-            sb_add(&t->script, "\nprintf 'TUNNEL_TOKEN=%s\\n' \"$TT\" > \"$P/cloudflared/tunnel.env\"\n");
+            sb_add(&t->script, "\nif [ -n \"$TT\" ]; then printf 'TUNNEL_TOKEN=%s\\n' \"$TT\" > \"$P/cloudflared/tunnel.env\"; else [ -s \"$P/cloudflared/tunnel.env\" ] || fail \"there is no old tunnel token to keep, paste one\"; fi\n");
             sb_add(&t->does, "install cloudflared and run your tunnel with its token (kept in a mode 600 file)\n");
             sb_addf(&t->does, "you point the tunnel's public hostname %s at http://127.0.0.1:%s in the Cloudflare dashboard\n", cfg_get(c, F_CF_HOST), cfg_get(c, F_PROXY_PORT));
         }
@@ -317,8 +317,8 @@ void access_verify(const cfg *c, sbuf *b)
         shq(b, cfg_get(c, F_DASH_USER));
         sb_add(b, "\nDP=");
         shq(b, cfg_get(c, F_DASH_PASS));
-        sb_add(b, "\ncode=$(printf 'user = \"%s:%s\"\\n' \"$DU\" \"$DP\" | curl -sk -o /dev/null -w '%{http_code}' -K - \"$LU\" 2>/dev/null)\n"
-                  "if [ \"$code\" = 200 ]; then ok dashboard \"logging in works\"; else bad dashboard \"logged in but got $code: check that the bot runs and WEB_KEY is in cinder.env, then $J -u cinder-bot -n 50\"; fi\n");
+        sb_add(b, "\nif [ -n \"$DP\" ]; then code=$(printf 'user = \"%s:%s\"\\n' \"$DU\" \"$DP\" | curl -sk -o /dev/null -w '%{http_code}' -K - \"$LU\" 2>/dev/null)\n"
+                  "if [ \"$code\" = 200 ]; then ok dashboard \"logging in works\"; else bad dashboard \"logged in but got $code: check that the bot runs and WEB_KEY is in cinder.env, then $J -u cinder-bot -n 50\"; fi; fi\n");
     } else if (l == L_SSO)
         sb_add(b, "case \"$code\" in 302|401|403) ok login-page \"strangers get sent to sign in ($code)\" ;; *) bad login-page \"expected a redirect to sign in, got $code: $J -u cinder-oauth2 -n 50\" ;; esac\n"
                   "if curl -fsS -m 5 http://127.0.0.1:4180/ping >/dev/null 2>&1; then ok sign-in \"oauth2-proxy answers\"; else bad sign-in \"oauth2-proxy is not answering: $J -u cinder-oauth2 -n 50\"; fi\n");

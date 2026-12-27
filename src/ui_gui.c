@@ -18,7 +18,7 @@ typedef struct {
     char err[300], token_msg[300], probe_msg[2000], switch_msg[2000], hostfp[2000];
     sbuf log, tail;
     runner run;
-    int nav, au_ack, rocm_ack, run_on, run_kind, log_open, host_open, sudo_ack, xfce_open, xfce_running, verify_started;
+    int nav, run_on, run_kind, log_open, host_open, xfce_open, xfce_running, verify_started;
     job xj;
     uint32_t dim, warn, good, bad, accent;
 } gui;
@@ -109,6 +109,7 @@ static void draw_fields(gui *s, int step)
     for (int f = 0; f < F_COUNT; f++)
         if (FIELDS[f].step == step && field_shown(&s->a->c, f) && FIELDS[f].help[0]) {
             if (step == S_TARGET && f == F_SUDO_PASS && !(s->a->have_hw && s->a->ex.sudo == SUDO_PASS)) continue;
+            if (f == F_EXISTING && !s->a->have_hw) continue;
             if (f == F_PROFILE || f == F_LLM_BE || f == F_STT_BE || f == F_IMG_BE || f == F_ROCM_INSTALL) continue;
             draw_field(s, f);
             if (f == F_DISCORD_TOKEN && cfg_get(&s->a->c, F_DISCORD_TOKEN)[0]) {
@@ -141,7 +142,7 @@ static void backends_view(gui *s, int edit)
         draw_field(s, F_ROCM_INSTALL);
         if (cfg_on(c, F_ROCM_INSTALL)) {
             goome_ui_push_color(u, GOOME_S_TEXT, s->warn);
-            goome_ui_checkbox(u, "Yes, install ROCm (several GB, needs sudo, falls back to Vulkan if it fails)", &s->rocm_ack);
+            goome_ui_checkbox(u, "Yes, install ROCm (several GB, needs sudo, falls back to Vulkan if it fails)", &s->a->ack_rocm);
             goome_ui_pop(u, 1);
         }
     }
@@ -288,7 +289,13 @@ static void step_welcome(gui *s)
 static void step_target(gui *s)
 {
     goome_ui_heading(s->u, "Where should Cinder live?");
+    char was[600], now[600];
+    const cfg *c = &s->a->c;
+    snprintf(was, sizeof(was), "%s|%s|%s", cfg_get(c, F_TARGET), cfg_get(c, F_HOST), cfg_get(c, F_PORT));
     draw_fields(s, S_TARGET);
+    if (cfg_container(c)) draw_field(s, F_PREFIX);
+    snprintf(now, sizeof(now), "%s|%s|%s", cfg_get(c, F_TARGET), cfg_get(c, F_HOST), cfg_get(c, F_PORT));
+    if (strcmp(was, now)) app_target_changed(s->a);
     if (s->probing == 1) {
         goome_ui_spinner(s->u, 18);
         goome_ui_same_line(s->u);
@@ -394,6 +401,42 @@ static void api_panel(gui *s, int kind)
     if ((kind == PK_CHAT || kind == PK_VISION) && model_enabled(c, kind == PK_CHAT ? PK_VISION : PK_CHAT)) dimtext(s, "Cinder has one Ollama address for chat and vision, so both have to point at the same server.");
 }
 
+static void found_buttons(gui *s, int k)
+{
+    static char msg[MK_COUNT][400];
+    app *a = s->a;
+    for (int i = 0; i < a->found.n; i++) {
+        char line[300], id[16];
+        if (!server_fits(&a->found.s[i], k)) continue;
+        snprintf(line, sizeof(line), "Use ");
+        server_text(&a->found.s[i], line + 4, sizeof(line) - 4);
+        snprintf(id, sizeof(id), "srv%d", i);
+        goome_ui_push_id(s->u, id);
+        if (goome_ui_button(s->u, line)) app_use_server(a, k, i, msg[k], sizeof(msg[k]));
+        goome_ui_pop_id(s->u);
+    }
+    if (msg[k][0]) dimtext(s, msg[k]);
+}
+
+static void scan_buttons(gui *s)
+{
+    static char msg[300];
+    char net[32], line[200];
+    sbuf o = {0};
+    int lan = -1;
+    if (goome_ui_button(s->u, "Look for servers on the target")) lan = 0;
+    if (!app_scan_net(s->a, net, sizeof(net))) {
+        snprintf(line, sizeof(line), "Look on the local network too (%s.0/24)", net);
+        if (goome_ui_button(s->u, line)) lan = 1;
+    }
+    if (lan >= 0) {
+        app_scan(s->a, lan, NULL, &o);
+        snprintf(msg, sizeof(msg), "%s%d server%s found, the ones that fit show up as buttons below", o.s ? o.s : "", s->a->found.n, s->a->found.n == 1 ? "" : "s");
+        sb_free(&o);
+    }
+    if (msg[0]) dimtext(s, msg);
+}
+
 static void step_models(gui *s)
 {
     static const char *names[MK_COUNT] = {"Chat model", "Vision model", "Speech to text", "Voice", "Picture model"};
@@ -404,6 +447,7 @@ static void step_models(gui *s)
     goome_ui_heading(u, "Models");
     dimtext(s, "For each one: take our default, point to a file you already have, pick from the preset list (models.json), or use an API provider (providers.json).");
     dimtext(s, "Defaults are sized for this machine and for where each part runs. Presets that can't run here are marked and cannot be picked.");
+    scan_buttons(s);
     int any = 0;
     for (int k = 0; k < MK_COUNT; k++) {
         if (!model_enabled(c, k)) continue;
@@ -417,6 +461,7 @@ static void step_models(gui *s)
         goome_ui_heading(u, names[k]);
         char bn[300];
         dimtext(s, backend_note(c, k, bn, sizeof(bn)));
+        found_buttons(s, k);
         char b1[160];
         snprintf(b1, sizeof(b1), "Download our default%s", mode == MM_DEFAULT ? "  *" : "");
         if (goome_ui_button(u, b1)) cfg_set(c, mf, "0");
@@ -531,7 +576,7 @@ static void step_channel(gui *s)
     if (cfg_on(&a->c, F_BOT) && cfg_on(&a->c, F_AUTO_UPDATE) && channel_of(&a->c, CP_BOT) != CH_STABLE) {
         colortext(s, s->warn, "Auto-update on a beta or dev channel installs every new prerelease by itself, and those can break. It rolls back when she does not come up, but a build that starts and then misbehaves stays until the next one.");
         goome_ui_push_color(u, GOOME_S_TEXT, s->warn);
-        goome_ui_checkbox(u, "I understand, keep auto-update on for this channel", &s->au_ack);
+        goome_ui_checkbox(u, "I understand, keep auto-update on for this channel", &s->a->ack_update);
         goome_ui_pop(u, 1);
     }
     char w[600];
@@ -615,6 +660,14 @@ static void step_done(gui *s)
     goome_ui *u = s->u;
     app *a = s->a;
     char url[400], id[48] = "", inv[300];
+    if (cfg_updating(&a->c) || cfg_container(&a->c)) {
+        sbuf o = {0};
+        goome_ui_heading(u, a->mode == EX_TEST ? "Done (test mode)" : "Done");
+        app_done_text(a, &o);
+        goome_ui_wrapped(u, o.s);
+        sb_free(&o);
+        return;
+    }
     goome_ui_heading(u, a->mode == EX_TEST ? "Done (test mode)" : "Cinder is installed");
     if (cfg_on(&a->c, F_BOT)) {
         goome_ui_label(u, "Dashboard: %s", public_url(&a->c, url, sizeof(url)));
@@ -667,42 +720,9 @@ static void step_done(gui *s)
 static int can_next(gui *s, char *why, size_t cap)
 {
     app *a = s->a;
-    int bad;
-    switch (a->step) {
-    case S_TARGET:
-        if (!cfg_check_step(&a->c, S_TARGET, why, cap, &bad)) return 0;
-        if (!a->have_hw) return snprintf(why, cap, "press Check the machine first"), 0;
-        if (s->xfce_running) return snprintf(why, cap, "wait for the XFCE install to finish"), 0;
-        if (a->ex.sudo == SUDO_PASS && !cfg_get(&a->c, F_SUDO_PASS)[0] && a->mode == EX_REAL) return snprintf(why, cap, "sudo there wants a password, fill it in"), 0;
-        if (field_shown(&a->c, F_ROCM_INSTALL) && cfg_on(&a->c, F_ROCM_INSTALL) && !s->rocm_ack) return snprintf(why, cap, "confirm the ROCm install, or untick it to stay on Vulkan"), 0;
-        return 1;
-    case S_WHAT:
-        if (!cfg_check_step(&a->c, S_WHAT, why, cap, &bad)) return 0;
-        if (s->xfce_running) return snprintf(why, cap, "wait for the XFCE install to finish"), 0;
-        if (desk_blocked(&a->c, &a->h)) return snprintf(why, cap, "her desktop needs XFCE: switch to XFCE or turn her desktop features off"), 0;
-        if (field_shown(&a->c, F_SUDOERS) && cfg_on(&a->c, F_SUDOERS) && !s->sudo_ack) return snprintf(why, cap, "confirm the sudo rule (or turn it off)"), 0;
-        return 1;
-    case S_CONFIG:
-    case S_ACCESS:
-    case S_CHANNEL:
-        if (!cfg_check_step(&a->c, a->step, why, cap, &bad)) return 0;
-        if (cfg_on(&a->c, F_BOT) && cfg_on(&a->c, F_AUTO_UPDATE) && channel_of(&a->c, CP_BOT) != CH_STABLE && !s->au_ack) return snprintf(why, cap, "confirm auto-update on a %s channel, or turn it off", channel_name(channel_of(&a->c, CP_BOT))), 0;
-        return 1;
-    case S_MODELS:
-        for (int k = 0; k < MK_COUNT; k++) {
-            int vf = model_value_field(k);
-            if (model_enabled(&a->c, k) && cfg_int(&a->c, model_mode_field(k)) == MM_PATH && (a->c.v[vf][0] != '/' || !envval_ok(a->c.v[vf]) || strchr(a->c.v[vf], ' ')))
-                return snprintf(why, cap, "a model path needs to be an absolute path with no spaces"), 0;
-            if (model_enabled(&a->c, k) && cfg_int(&a->c, model_mode_field(k)) == MM_DEFAULT && !model_default_be(&a->models, k, kind_be(&a->c, k), a->have_hw ? a->h.ram_mb : 0, a->have_hw ? a->h.vram_mb : 0))
-                return snprintf(why, cap, "pick something for every part"), 0;
-        }
-        return cfg_check_step(&a->c, S_MODELS, why, cap, &bad);
-    case S_INSTALL:
-    case S_VERIFY:
-        if (!s->run.finished) return snprintf(why, cap, a->step == S_INSTALL ? "the install is still running" : "the checks are still running"), 0;
-        return 1;
-    }
-    return 1;
+    if ((a->step == S_TARGET || a->step == S_WHAT) && s->xfce_running) return snprintf(why, cap, "wait for the XFCE install to finish"), 0;
+    if ((a->step == S_INSTALL || a->step == S_VERIFY) && !s->run.finished) return snprintf(why, cap, a->step == S_INSTALL ? "the install is still running" : "the checks are still running"), 0;
+    return app_gate(a, a->step, why, cap, NULL);
 }
 
 static void enter_step(gui *s, int step)
@@ -792,6 +812,7 @@ static void frame(gui *s)
     goome_ui_split_begin(u, "side", 0, &s->side);
     for (int i = 0; i < S_COUNT; i++) {
         char row[80];
+        if (!step_used(&a->c, i)) continue;
         snprintf(row, sizeof(row), "%s %s##st%d", i < a->step ? "+" : i == a->step ? ">" : " ", STEP_NAMES[i], i);
         if (goome_ui_selectable(u, row, i == a->step) && i < a->step && a->step != S_INSTALL && !(a->step == S_VERIFY && !s->run.finished)) enter_step(s, i);
     }
@@ -811,7 +832,7 @@ static void frame(gui *s)
         draw_fields(s, S_WHAT);
         if (field_shown(&a->c, F_SUDOERS) && cfg_on(&a->c, F_SUDOERS)) {
             goome_ui_push_color(u, GOOME_S_TEXT, s->warn);
-            goome_ui_checkbox(u, "I understand the bot's account gets root-level systemd-run, add the rule", &s->sudo_ack);
+            goome_ui_checkbox(u, "I understand the bot's account gets root-level systemd-run, add the rule", &s->a->ack_sudoers);
             goome_ui_pop(u, 1);
         }
         if (cfg_on(&a->c, F_DESKTOP) && a->have_hw) {
@@ -851,7 +872,7 @@ static void frame(gui *s)
     if (failed) {
         if (goome_ui_button(u, "Retry this step")) runner_retry(&s->run), s->err[0] = 0;
     } else if (back_ok) {
-        if (goome_ui_button(u, "Back")) enter_step(s, a->step - 1);
+        if (goome_ui_button(u, "Back")) enter_step(s, step_from(&a->c, a->step, -1));
     } else
         goome_ui_label(u, "%s", "");
     if (goome_ui_button(u, "Show the full log")) s->log_open = 1;
@@ -862,7 +883,10 @@ static void frame(gui *s)
         if (a->step == S_DONE) s->quit = 1;
         else if (!ok) s->show_err = 1, snprintf(s->err, sizeof(s->err), "%s", why);
         else if (a->step == S_TARGET && app_check_sudo(a, why, sizeof(why))) s->show_err = 1, snprintf(s->err, sizeof(s->err), "%s", why);
-        else enter_step(s, a->step + 1);
+        else {
+            if (a->step == S_TARGET) app_prefill(a);
+            enter_step(s, step_from(&a->c, a->step, 1));
+        }
     }
     error_row(s, failed);
     log_tail(s, LOG_LINES);

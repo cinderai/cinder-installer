@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include "core.h"
@@ -12,6 +13,7 @@ int cfg_test_mode;
 static int is_remote(const cfg *c) { return cfg_int(c, F_TARGET) == 1; }
 static int remote_key(const cfg *c) { return is_remote(c) && cfg_int(c, F_AUTH) == 0; }
 static int remote_pass(const cfg *c) { return is_remote(c) && cfg_int(c, F_AUTH) == 1; }
+static int in_container(const cfg *c) { return cfg_int(c, F_TARGET) == 2; }
 static int sys_units(const cfg *c) { return cfg_int(c, F_UNITS) == 0; }
 static int bot_on(const cfg *c) { return cfg_on(c, F_BOT); }
 static int bot_local(const cfg *c) { return bot_on(c) && cfg_int(c, F_BOT_SRC) == 2; }
@@ -50,6 +52,8 @@ static int cf_api(const cfg *c) { return tunnel(c) && (cfg_int(c, F_CF_METHOD) =
 static int cf_name(const cfg *c) { return tunnel(c) && cfg_int(c, F_CF_METHOD) != CF_TOKEN; }
 static int cf_zone(const cfg *c) { return tunnel(c) && cfg_int(c, F_CF_METHOD) == CF_API; }
 static int hidden(const cfg *c) { return 0; }
+static int found_old(const cfg *c) { return cfg_found(c); }
+static int on_host(const cfg *c) { return !in_container(c); }
 static int amd_profile(const cfg *c) { return cfg_int(c, F_PROFILE) == P_AMD && !cfg_on(c, F_ROCM); }
 static int au_shown(const cfg *c) { return cfg_on(c, F_BOT); }
 static int au_on(const cfg *c) { return cfg_on(c, F_BOT) && cfg_on(c, F_AUTO_UPDATE); }
@@ -64,7 +68,7 @@ const char *STEP_NAMES[S_COUNT] = {"Welcome", "Target", "What to install", "Mode
 #define MODEL_CHOICES "Download our default|Point to a path|Choose from the preset list|Use an API provider"
 
 const field FIELDS[F_COUNT] = {
-    [F_TARGET] = {"target", "Install on", "Pick where Cinder should live. Over SSH, everything runs on the other machine through one shared connection.", "0", K_CHOICE, S_TARGET, "This machine|Another machine over SSH", NULL},
+    [F_TARGET] = {"target", "Install on", "Pick where Cinder should live. Over SSH, everything runs on the other machine through one shared connection. The container option runs her with Docker or Podman on this machine.", "0", K_CHOICE, S_TARGET, "This machine|Another machine over SSH|A container on this machine (Docker or Podman)", NULL},
     [F_HOST] = {"host", "SSH host", "Hostname or address of the other machine, like cinder-host.example or 192.0.2.10.", "", K_TEXT, S_TARGET, NULL, is_remote},
     [F_PORT] = {"port", "SSH port", "Usually 22.", "22", K_INT, S_TARGET, NULL, is_remote},
     [F_USER] = {"user", "SSH user", "The account to log in as. It needs sudo for system packages.", "", K_TEXT, S_TARGET, NULL, is_remote},
@@ -72,6 +76,9 @@ const field FIELDS[F_COUNT] = {
     [F_KEY] = {"key", "Key file", "Path to the private key on this machine. Leave empty to use your ssh agent or ~/.ssh/config.", "", K_TEXT, S_TARGET, NULL, remote_key},
     [F_SSH_PASS] = {"ssh_pass", "SSH password", "Only used to open the connection, never saved or logged.", "", K_SECRET, S_TARGET, NULL, remote_pass},
     [F_SUDO_PASS] = {"sudo_pass", "sudo password", "Leave empty if sudo needs no password or you log in as root. Never saved or logged.", "", K_SECRET, S_TARGET, NULL, NULL},
+    [F_ENGINE] = {"engine", "Container engine", "Automatic takes Docker when it is there, Podman otherwise.", "0", K_CHOICE, S_TARGET, "Automatic|Docker|Podman", in_container},
+    [F_FOUND] = {"found", "Cinder already here", "", "", K_TEXT, S_TARGET, NULL, hidden},
+    [F_EXISTING] = {"existing", "Cinder is already installed here", "Update keeps cinder.env, the logins and every key exactly as they are and only brings in the newest version of each part. Change settings walks through the steps again: the tokens and keys you leave empty stay the same, and settings the installer does not know are kept too.", "0", K_CHOICE, S_TARGET, "Update it, keep every setting|Change its settings", found_old},
     [F_PROFILE] = {"profile", "Hardware profile", "Picked from what the check found, change it if you like. Every part works in every profile, only the speed changes.", "0", K_CHOICE, S_TARGET, "NVIDIA GPU (CUDA)|No GPU (CPU only)|AMD GPU (ROCm or Vulkan)|Intel GPU (Vulkan)", NULL},
     [F_RAM] = {"ram", "RAM", "", "0", K_INT, S_TARGET, NULL, hidden},
     [F_VRAM] = {"vram", "VRAM", "", "0", K_INT, S_TARGET, NULL, hidden},
@@ -180,6 +187,9 @@ int cfg_int(const cfg *c, int f) { return atoi(c->v[f]); }
 int cfg_on(const cfg *c, int f) { return c->v[f][0] == '1'; }
 void cfg_set(cfg *c, int f, const char *v) { snprintf(c->v[f], VAL_CAP, "%s", v ? v : ""); }
 int cfg_remote(const cfg *c) { return is_remote(c); }
+int cfg_container(const cfg *c) { return in_container(c); }
+int cfg_found(const cfg *c) { return on_host(c) && cfg_get(c, F_FOUND)[0]; }
+int cfg_updating(const cfg *c) { return cfg_found(c) && cfg_int(c, F_EXISTING) == 0; }
 int cfg_cpu(const cfg *c) { return cfg_int(c, F_PROFILE) != P_NVIDIA; }
 
 static int gpu_be(const cfg *c)
@@ -287,6 +297,37 @@ const char *choice_at(const char *choices, int i, char *out, size_t cap)
     return out;
 }
 
+int choice_parse(const char *choices, const char *v)
+{
+    int n = choice_count(choices), hit = -1;
+    size_t l = strlen(v);
+    char item[200];
+    if (!l) return -1;
+    if (strspn(v, "0123456789") == l) return atoi(v) >= 1 && atoi(v) <= n ? atoi(v) - 1 : -1;
+    for (int i = 0; i < n; i++) {
+        choice_at(choices, i, item, sizeof(item));
+        if (!strcasecmp(item, v)) return i;
+        if (strncasecmp(item, v, l)) continue;
+        if (hit >= 0) return -1;
+        hit = i;
+    }
+    return hit;
+}
+
+int step_used(const cfg *c, int step)
+{
+    if (cfg_updating(c)) return step != S_WHAT && step != S_MODELS && step != S_CONFIG && step != S_ACCESS && step != S_CHANNEL;
+    if (in_container(c)) return step != S_WHAT && step != S_ACCESS;
+    return 1;
+}
+
+int step_from(const cfg *c, int step, int dir)
+{
+    do step += dir;
+    while (step > S_WELCOME && step < S_DONE && !step_used(c, step));
+    return step < S_WELCOME ? S_WELCOME : step > S_DONE ? S_DONE : step;
+}
+
 int envval_ok(const char *s)
 {
     size_t n = strlen(s);
@@ -391,7 +432,7 @@ int cfg_check(const cfg *c, int f, char *err, size_t cap)
     const char *v = c->v[f];
     err[0] = 0;
     if (!field_shown(c, f)) return 1;
-    int req = !cfg_test_mode;
+    int req = !cfg_test_mode, old = cfg_found(c);
     switch (f) {
     case F_HOST:
         if (!host_ok(v)) snprintf(err, cap, "needs a hostname or address");
@@ -441,7 +482,7 @@ int cfg_check(const cfg *c, int f, char *err, size_t cap)
     case F_CF_TUNNEL_TOKEN:
     case F_SSO_SECRET:
         if (!envval_ok(v) || strchr(v, ' ')) snprintf(err, cap, "that doesnt look like a token");
-        else if (req && !*v && f != F_GH_TOKEN) snprintf(err, cap, "needed for this setup");
+        else if (req && !*v && f != F_GH_TOKEN && !(old && f == F_CF_TUNNEL_TOKEN)) snprintf(err, cap, "needed for this setup");
         break;
     case F_SSO_ID:
         if (req && !*v) snprintf(err, cap, "needs the client id");
@@ -481,14 +522,14 @@ int cfg_check(const cfg *c, int f, char *err, size_t cap)
         if (bot_on(c) && exposure_check(c, err, cap)) break;
         break;
     case F_DISCORD_TOKEN:
-        if (!*v && req) snprintf(err, cap, "needs the bot token");
+        if (!*v && req && !old) snprintf(err, cap, "needs the bot token");
         else if (*v && !token_check(v, NULL, 0)) snprintf(err, cap, "that doesnt look like a Discord bot token");
         break;
     case F_OWNER_ID:
         if (*v && !snowflake_ok(v)) snprintf(err, cap, "a Discord id is 17-20 digits");
         break;
     case F_GUILD_ID:
-        if (!*v && req) snprintf(err, cap, "needs the server id");
+        if (!*v && req && !old) snprintf(err, cap, "needs the server id");
         else if (*v && !snowflake_ok(v)) snprintf(err, cap, "a Discord id is 17-20 digits");
         break;
     case F_BOT_NAME:
@@ -498,7 +539,7 @@ int cfg_check(const cfg *c, int f, char *err, size_t cap)
         if (!user_ok(v)) snprintf(err, cap, "lowercase letters, digits, _ - . only");
         break;
     case F_DASH_PASS:
-        if (!*v && req) snprintf(err, cap, "needs a password");
+        if (!*v && req && !old) snprintf(err, cap, "needs a password");
         else if (*v && strlen(v) < 8) snprintf(err, cap, "at least 8 characters");
         else if (!envval_ok(v)) snprintf(err, cap, "no quotes, backslashes, $ or backticks");
         break;
@@ -625,6 +666,13 @@ const char *resolve_prefix(const cfg *c, const char *home, char *out, size_t cap
     while (n > 1 && out[n - 1] == '/') out[--n] = 0;
     return out;
 }
+
+const char *ENV_CARRY = "DISCORD_TOKEN ALLOWED_GUILD_ID OWNER_ID DEEPSEEK_API_KEY LLM_API_KEY VISION_API_KEY HELPER_API_KEY WHISPER_API_KEY TTS_API_KEY IMAGE_API_KEY";
+const char *ENV_MANAGED = "DISCORD_TOKEN ALLOWED_GUILD_ID OWNER_ID DEEPSEEK_API_KEY OLLAMA_URL LOCAL_MODEL VISION_MODEL LLM_PROVIDER LLM_BASE_URL LLM_API_KEY LLM_MODEL "
+                          "VISION_PROVIDER VISION_BASE_URL VISION_API_KEY HELPER_PROVIDER HELPER_BASE_URL HELPER_API_KEY HELPER_MODEL IMAGE_URL WHISPER_URL TTS_URL "
+                          "WHISPER_PROVIDER WHISPER_BASE_URL WHISPER_API_KEY WHISPER_MODEL TTS_PROVIDER TTS_BASE_URL TTS_API_KEY TTS_MODEL IMAGE_PROVIDER IMAGE_BASE_URL IMAGE_API_KEY IMAGE_MODEL "
+                          "WHISPER_HOTWORDS TTS_VOICE HF_HOME WHISPER_DEVICE WHISPER_COMPUTE LLM_TIMEOUT DECIDE_TIMEOUT CONTEXT_TOKENS KEEP_WARM PIPER_DIR IMAGE_CHECKPOINT CINDER_ROOT CINDER_UI "
+                          "WEB_KEY WEB_PORT WEB_BIND BASE_PATH WEB_OWNER_USER DESKTOP_DISPLAY SCREEN_DISPLAY CINDER_BRIDGE CINDER_BRIDGE_BIND CINDER_BRIDGE_PORT CINDER_BRIDGE_TOKEN";
 
 static void kv(sbuf *b, const char *k, const char *v) { sb_addf(b, "%s=%s\n", k, v ? v : ""); }
 

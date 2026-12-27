@@ -63,6 +63,22 @@ static const char PROBE[] =
     "echo @@vulkan\n"
     "vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|deviceType' | head -n 16\n"
     "echo @@end\n"
+    "if command -v docker >/dev/null 2>&1; then echo docker=1; docker compose version >/dev/null 2>&1 && echo compose=1; fi\n"
+    "if command -v podman >/dev/null 2>&1; then echo podman=1; if podman compose version >/dev/null 2>&1 || command -v podman-compose >/dev/null 2>&1; then echo compose=1; fi; fi\n"
+    "echo \"virt=$(systemd-detect-virt 2>/dev/null || true)\"\n"
+    "if [ -S \"/run/user/$(id -u)/bus\" ] || [ -S \"/run/user/$(id -u)/systemd/private\" ]; then echo user_bus=1; else echo user_bus=0; fi\n"
+    "old=''; oldu=''\n"
+    "for u in \"$HOME/.config/systemd/user/cinder-bot.service\" /etc/systemd/system/cinder-bot.service; do\n"
+    "  [ -r \"$u\" ] || continue\n"
+    "  e=$(sed -n 's/^EnvironmentFile=-\\{0,1\\}//p' \"$u\" | head -n1)\n"
+    "  case \"$e\" in */cinder.env) old=${e%/cinder.env}; oldu=$(sed -n 's/^User=//p' \"$u\" | head -n1); case \"$u\" in \"$HOME\"*) echo old_user=1 ;; esac ;; esac\n"
+    "done\n"
+    "if [ -z \"$old\" ]; then for d in \"$p\" /srv/cinder /opt/cinder; do\n"
+    "  if [ -f \"$d/cinder.env\" ] && [ -d \"$d/cs\" ]; then old=$d; break; fi\n"
+    "  if [ -d \"$d\" ] && [ ! -x \"$d\" ]; then old=$d; break; fi\n"
+    "done; fi\n"
+    "echo \"found=$old\"; echo \"found_user=$oldu\"\n"
+    "for n in cinder cinder-cs; do u=/etc/systemd/system/$n.service; if [ -r \"$u\" ]; then echo \"other=$u\"; break; fi; done\n"
     "ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p' | head -n1)\n"
     "[ -n \"$ip\" ] || ip=$(hostname -I 2>/dev/null | cut -d' ' -f1)\n"
     "echo \"lan_ip=$ip\"\n";
@@ -315,6 +331,15 @@ int hw_parse(const char *text, hw *h)
             else if (!strcmp(k, "xfce")) h->xfce = atoi(v);
             else if (!strcmp(k, "xfce_running")) h->xfce_running = atoi(v);
             else if (!strcmp(k, "dm")) h->dm = atoi(v);
+            else if (!strcmp(k, "docker")) h->docker = atoi(v);
+            else if (!strcmp(k, "podman")) h->podman = atoi(v);
+            else if (!strcmp(k, "compose")) h->compose = atoi(v);
+            else if (!strcmp(k, "user_bus")) h->user_bus = atoi(v);
+            else if (!strcmp(k, "old_user")) h->old_user = atoi(v);
+            else if (!strcmp(k, "virt")) put(h->virt, sizeof(h->virt), strcmp(v, "none") ? v : "");
+            else if (!strcmp(k, "found")) put(h->found, sizeof(h->found), v);
+            else if (!strcmp(k, "found_user")) put(h->found_user, sizeof(h->found_user), v);
+            else if (!strcmp(k, "other")) put(h->other, sizeof(h->other), v);
             else got--;
         }
         p = nl ? nl + 1 : NULL;
@@ -344,7 +369,7 @@ const char *desk_text(const hw *h, char *out, size_t cap)
     case DESK_XFCE: snprintf(out, cap, "XFCE is running (%s). Good to go.", disp); break;
     case DESK_XFCE_INSTALLED: snprintf(out, cap, "XFCE is installed (current desktop: %s, display: %s). Cinder runs her own XFCE session, so this is fine.", h->de[0] ? h->de : "none", disp); break;
     case DESK_OTHER: snprintf(out, cap, "This machine uses %s (display: %s), not XFCE. Cinder's desktop tools are built for XFCE.", h->de[0] ? h->de : "another desktop", disp); break;
-    case DESK_HEADLESS: snprintf(out, cap, "No desktop found (headless). Cinder's desktop tools need XFCE."); break;
+    case DESK_HEADLESS: snprintf(out, cap, "No desktop, a plain server. That is fine, only her desktop features need XFCE."); break;
     default: snprintf(out, cap, "Desktop not checked yet."); break;
     }
     return out;
@@ -399,6 +424,7 @@ int hw_warnings(const hw *h, const cfg *c, const model_list *ml, char *out, size
     fit_need(c, ml, &vram, &disk);
     if (!strcmp(h->pm, "none")) WARN("no known package manager (apt, dnf, pacman, zypper, apk, xbps), packages must be installed by hand");
     if (strcmp(h->systemd, "1")) WARN("systemd is not running there, services cannot be set up");
+    if (h->other[0]) WARN("%s belongs to another Cinder on this machine, give this one its own bot token and ports", h->other);
     if (h->arch[0] && strcmp(h->arch, "x86_64") && cfg_on(c, F_BOT) && cfg_int(c, F_BOT_SRC) == 0) WARN("the release build is x86_64 only, this machine is %s: build from source instead", h->arch);
     if (h->ram_mb && h->ram_mb < 8000) WARN("only %d MB of RAM, 8 GB or more is recommended", h->ram_mb);
     if (h->disk_mb && h->disk_mb < disk + 5000) WARN("%d MB free where Cinder goes, this setup needs about %d MB plus room for her data", h->disk_mb, disk + 5000);

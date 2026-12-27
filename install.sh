@@ -181,7 +181,7 @@ ccx() {
 
 build() {
   set --
-  for n in util cfg models hw exec tasks access app ui_text ui_gui main; do
+  for n in util cfg models hw detect exec tasks access app answers ui_text ui_tui ui_gui main; do
     o=build/obj/$n.o
     if [ ! -f "$o" ] || [ -n "$(find "src/$n.c" src/core.h -newer "$o")" ]; then
       ccx -c "src/$n.c" -o "$o"
@@ -197,7 +197,7 @@ build() {
 
 unit_tests() {
   set --
-  for n in util cfg models hw exec tasks access app; do set -- "$@" "build/obj/$n.o"; done
+  for n in util cfg models hw detect exec tasks access app answers; do set -- "$@" "build/obj/$n.o"; done
   ccx -o build/core_test tests/core_test.c "$@" -lm -ldl -lpthread
   ./build/core_test
 }

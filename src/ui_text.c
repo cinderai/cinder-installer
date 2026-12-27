@@ -128,7 +128,7 @@ static int ask_step_fields(app *a, int step)
     printf("\n%sType ? for help on a question, < to go back a step, q to quit.%s\n", DIM, OFF);
     for (int f = 0; f < F_COUNT; f++) {
         if (FIELDS[f].step != step || !field_shown(&a->c, f)) continue;
-        if (step == S_TARGET && (f == F_SUDO_PASS || f == F_PROFILE || f == F_LLM_BE || f == F_STT_BE || f == F_IMG_BE || f == F_ROCM_INSTALL)) continue;
+        if (step == S_TARGET && (f == F_SUDO_PASS || f == F_EXISTING || f == F_PROFILE || f == F_LLM_BE || f == F_STT_BE || f == F_IMG_BE || f == F_ROCM_INSTALL)) continue;
         if (FIELDS[f].help[0] == 0) continue;
         int r = ask_field(a, f);
         if (r) return r;
@@ -137,6 +137,7 @@ static int ask_step_fields(app *a, int step)
             int y = yes("  Add that sudo rule?", 0);
             if (y < 0) return QUIT;
             cfg_set(&a->c, F_SUDOERS, y ? "1" : "0");
+            a->ack_sudoers = y;
         }
     }
     char err[300];
@@ -209,10 +210,67 @@ static int desktop_gate(app *a)
     return 0;
 }
 
+static int step_target(app *a);
+
+static int sudo_password(app *a)
+{
+    if (a->ex.sudo != SUDO_PASS || a->mode != EX_REAL) return 0;
+    printf("\nsudo there wants a password. It is kept in memory only.\n");
+    for (int tries = 0;; tries++) {
+        int r = ask_field(a, F_SUDO_PASS);
+        if (r) return r;
+        ex_secrets_from(&a->ex, &a->c);
+        char msg[200];
+        if (!app_check_sudo(a, msg, sizeof(msg))) return 0;
+        errline(msg);
+        if (tries >= 2) return QUIT;
+    }
+}
+
+static int container_target(app *a)
+{
+    char why[300];
+    if (app_gate(a, S_TARGET, why, sizeof(why), NULL)) return ask_field(a, F_PREFIX);
+    errline(why);
+    return eof_seen ? QUIT : step_target(a);
+}
+
+static void print_servers(app *a, int from)
+{
+    char line[300];
+    for (int i = from; i < a->found.n; i++) printf("  %-14s %s\n", server_badge(&a->found.s[i]), server_text(&a->found.s[i], line, sizeof(line)));
+}
+
+static void find_servers(app *a)
+{
+    sbuf o = {0};
+    char net[32], q[200];
+    if (a->scanned) return;
+    printf("\nLooking for servers on that machine...\n");
+    app_scan(a, 0, NULL, &o);
+    print_servers(a, 0);
+    if (!a->found.n) printf("  nothing that Cinder knows\n");
+    if (!eof_seen && !app_scan_net(a, net, sizeof(net))) {
+        snprintf(q, sizeof(q), "Look on the local network (%s.0/24) too?", net);
+        int n = a->found.n;
+        if (yes(q, 0) == 1) {
+            app_scan(a, 1, NULL, &o);
+            print_servers(a, n);
+        }
+    }
+    if (o.s) warn("%s", o.s);
+    sb_free(&o);
+}
+
 static int step_target(app *a)
 {
+    char was[3][VAL_CAP];
+    static const int host[] = {F_TARGET, F_HOST, F_PORT};
+    for (int i = 0; i < 3; i++) snprintf(was[i], VAL_CAP, "%s", cfg_get(&a->c, host[i]));
     int r = ask_step_fields(a, S_TARGET);
     if (r) return r;
+    for (int i = 0; i < 3; i++)
+        if (strcmp(was[i], cfg_get(&a->c, host[i]))) app_target_changed(a);
     if (cfg_remote(&a->c)) {
         sbuf fp = {0};
         int k = app_hostkey(a, &fp);
@@ -240,6 +298,13 @@ static int step_target(app *a)
         return step_target(a);
     }
     print_hw(a);
+    if (cfg_container(&a->c)) return container_target(a);
+    if (cfg_found(&a->c)) {
+        printf("\n%sCinder already lives in %s%s\n", AMBER, cfg_get(&a->c, F_FOUND), OFF);
+        if ((r = ask_field(a, F_EXISTING))) return r;
+        if (cfg_updating(&a->c)) return sudo_password(a);
+    }
+    find_servers(a);
     r = ask_field(a, F_PROFILE);
     if (r) return r;
     if (field_shown(&a->c, F_ROCM_INSTALL)) {
@@ -251,6 +316,7 @@ static int step_target(app *a)
             int y2 = yes("  Install ROCm (several GB, needs sudo, falls back to Vulkan if it fails)?", 0);
             if (y2 < 0) return QUIT;
             if (!y2) cfg_set(&a->c, F_ROCM_INSTALL, "0");
+            a->ack_rocm = y2;
         }
     }
     print_backends(a);
@@ -262,29 +328,26 @@ static int step_target(app *a)
             if ((r = ask_field(a, fs[i]))) return r;
         print_backends(a);
     }
-    if (a->ex.sudo == SUDO_PASS && a->mode == EX_REAL) {
-        printf("\nsudo there wants a password. It is kept in memory only.\n");
-        for (int tries = 0;; tries++) {
-            r = ask_field(a, F_SUDO_PASS);
-            if (r) return r;
-            ex_secrets_from(&a->ex, &a->c);
-            char msg[200];
-            if (!app_check_sudo(a, msg, sizeof(msg))) break;
-            errline(msg);
-            if (tries >= 2) return QUIT;
-        }
-    }
-    return 0;
+    return sudo_password(a);
 }
 
 static void impact(app *a)
 {
-    int need = 0, disk = 0;
-    fit_need(&a->c, &a->models, &need, &disk);
-    int on_cpu = be_llm(&a->c) == B_CPU;
-    printf("\nWith these picks: about %d MB of downloads and installs, about %d MB of %s at the busiest moment", disk, need, on_cpu ? "RAM" : "VRAM");
-    if (a->have_hw) printf(" (this machine: %d MB free, %d MB %s)", a->h.disk_mb, on_cpu ? a->h.ram_mb : a->h.vram_mb, on_cpu ? "RAM" : "VRAM");
-    printf(".\n");
+    char w[600];
+    app_impact(a, w, sizeof(w));
+    printf("\n%s\n", w);
+}
+
+static void marked(const char *p)
+{
+    while (p && *p) {
+        const char *nl = strchr(p, '\n');
+        int n = (int)(nl ? nl - p : (long)strlen(p));
+        if (*p == '#' && n > 1 && p[1] != ' ') printf("%s%.*s%s\n", RED, n - 1, p + 1, OFF);
+        else if (*p == '!') printf("%s%.*s%s\n", AMBER, n - 1, p + 1, OFF);
+        else printf("%.*s\n", n, p);
+        p = nl ? nl + 1 : NULL;
+    }
 }
 
 static void api_info(app *a, const provider *p, int kind)
@@ -384,17 +447,29 @@ static int step_models(app *a)
             if (def) printf("  1) Download our default: %s (%d MB)\n", def->label, def->size_mb);
             else printf("  1) %sDownload our default: none for this hardware%s\n", DIM, OFF);
             printf("  2) Point to a path\n  3) Choose from the preset list\n  4) Use an API provider\n");
+            int pick[40], np = 0;
+            for (int i = 0; i < a->found.n && np < 40; i++)
+                if (server_fits(&a->found.s[i], k)) pick[np++] = i, printf("  %d) Use %s\n", np + 4, server_text(&a->found.s[i], note, sizeof(note)));
             char b[VAL_CAP];
-            int r = ask_line("pick 1-4 [Enter keeps it]: ", b, sizeof(b), 0);
+            char q[64];
+            snprintf(q, sizeof(q), "pick 1-%d [Enter keeps it]: ", np + 4);
+            int r = ask_line(q, b, sizeof(b), 0);
             if (r) return r;
             if (!b[0]) break;
             int n = atoi(b);
+            if (n > 4 && n <= np + 4) {
+                char m[400];
+                int bad = app_use_server(a, k, pick[n - 5], m, sizeof(m));
+                if (m[0]) warn("  %s\n", m);
+                if (bad) continue;
+                break;
+            }
             if (n == 1) {
                 if (!def) {
                     errline("no local default here, pick an API provider or turn this part off");
                     continue;
                 }
-                cfg_set(&a->c, mf, "0");
+                app_use_local(a, k);
                 break;
             }
             if (n == 4) {
@@ -520,6 +595,7 @@ static int step_channel(app *a)
             int y = yes("Keep auto-update on for this channel?", 0);
             if (y < 0) return QUIT;
             if (!y) cfg_set(&a->c, F_AUTO_UPDATE, "0");
+            a->ack_update = y;
         }
         if (cfg_on(&a->c, F_AUTO_UPDATE)) printf("Auto-update: on, every %d minutes, follows %s. Every installed part is updated together.\n", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
     }
@@ -528,30 +604,10 @@ static int step_channel(app *a)
 
 static int step_review(app *a)
 {
-    runner r = {0};
-    runner_begin(a, &r, 0);
-    printf("\nHere is what the install will do on %s:\n", cfg_remote(&a->c) ? cfg_get(&a->c, F_HOST) : "this machine");
-    for (int i = 0; i < r.tl.n; i++) {
-        printf("\n%s%d. %s%s%s\n", RED, i + 1, r.tl.t[i].title, r.tl.t[i].root ? " (as root)" : "", OFF);
-        bullets(r.tl.t[i].does.s, "   - ");
-    }
-    runner_free(&r);
-    sbuf sum = {0};
-    api_summary(&a->c, &a->providers, &sum);
-    printf("\n%sLocal or API:%s\n%s", RED, OFF, sum.s);
-    sb_clear(&sum);
-    channel_summary(&a->c, &sum);
-    printf("\n%sChannels:%s\n%s", RED, OFF, sum.s);
-    char w[600];
-    if (channel_warning(&a->c, w, sizeof(w))) warn("%s\n", w);
-    sb_free(&sum);
-    if (a->mode == EX_TEST || a->mode == EX_DRY) {
-        sbuf o = {0};
-        app_test_preview(a, &o);
-        printf("\nThe config it would write:\n%s\n", o.s);
-        sb_free(&o);
-    }
-    printf("\nNothing is removed. An existing cinder.env is backed up before it is replaced.\n");
+    sbuf o = {0};
+    app_review_text(a, &o);
+    marked(o.s);
+    sb_free(&o);
     int y = yes(a->mode == EX_REAL ? "Start the install?" : "Walk through the install now (nothing runs)?", a->mode != EX_REAL);
     if (y < 0) return QUIT;
     return y ? 0 : BACK;
@@ -605,39 +661,11 @@ static int run_runner(app *a, int verify)
 
 static void done_screen(app *a)
 {
-    char url[VAL_CAP + 64], id[48] = "", inv[300];
+    sbuf o = {0};
     printf("\n%s================ Done ================%s\n", RED, OFF);
-    if (cfg_on(&a->c, F_BOT)) {
-        printf("Dashboard: %s\n", public_url(&a->c, url, sizeof(url)));
-        int l = cfg_int(&a->c, F_LOGIN);
-        if (l == L_PASSWORD) printf("  log in as %s with the dashboard password\n", cfg_get(&a->c, F_DASH_USER));
-        else if (l == L_SSO) printf("  sign in with your provider, only the listed emails get in\n");
-        else if (l == L_CF_ACCESS) printf("  Cloudflare Access asks for your email first\n");
-        if (cfg_remote(&a->c) && cfg_int(&a->c, F_ACCESS) == A_LOCAL) printf("  it only listens on the target itself, from here use: ssh -L %s:127.0.0.1:%s %s@%s\n", cfg_get(&a->c, F_PROXY_PORT), cfg_get(&a->c, F_PROXY_PORT), cfg_get(&a->c, F_USER), cfg_get(&a->c, F_HOST));
-        if (token_check(cfg_get(&a->c, F_DISCORD_TOKEN), id, sizeof(id))) {
-            invite_url(id, inv, sizeof(inv));
-            printf("Invite her to your server: %s\n", inv);
-        } else
-            printf("Invite her: Discord developer portal > your app > OAuth2 > URL generator (scopes bot + applications.commands)\n");
-        printf("Next steps:\n  - in the developer portal turn on the Message Content and Server Members intents\n  - say hi to her in your server\n");
-        if (cfg_on(&a->c, F_BROWSER)) printf("  - Brave: brave://extensions > Developer mode > Load unpacked > the browser folder in the install folder, the bridge token is CINDER_BRIDGE_TOKEN in cinder.env\n");
-        if (cfg_cpu(&a->c)) printf("  - CPU only: her first reply after a while takes longer while the model loads\n");
-        if (cfg_on(&a->c, F_AUTO_UPDATE)) printf("  - auto-update is on: every %d minutes it looks for new versions of every part, the bot on %s (sh <install folder>/updater/cinder-update.sh --status shows what it sees)\n", au_minutes(&a->c), channel_name(channel_of(&a->c, CP_BOT)));
-        else printf("  - auto-update is off. Run the installer again and tick it on the Channel step to turn it on (channel %s)\n", channel_name(channel_of(&a->c, CP_BOT)));
-    }
-    if (channel_of(&a->c, CP_INSTALLER) != CH_STABLE) printf("Installer channel: %s, sh install.sh --prebuilt --channel %s fetches that build next time.\n", channel_label(channel_of(&a->c, CP_INSTALLER)), channel_name(channel_of(&a->c, CP_INSTALLER)));
-    if (a->mode == EX_TEST) {
-        runner r = {0};
-        runner_begin(a, &r, 0);
-        printf("\n%sTEST MODE: nothing was changed. A real run would have:%s\n", AMBER, OFF);
-        for (int i = 0; i < r.tl.n; i++) {
-            printf("  %d. %s\n", i + 1, r.tl.t[i].title);
-            bullets(r.tl.t[i].does.s, "     - ");
-        }
-        runner_free(&r);
-        printf("Test files are in %s (delete it whenever you like).\n", a->test_dir);
-    } else
-        printf("Log: %s/install.log\n", a->state_dir);
+    app_done_text(a, &o);
+    marked(o.s);
+    sb_free(&o);
 }
 
 int run_text(app *a)
@@ -651,7 +679,7 @@ int run_text(app *a)
         if (y) app_resume(a);
         else a->done[0] = 0;
     }
-    int step = S_TARGET;
+    int step = S_TARGET, fails = 0;
     while (step < S_DONE) {
         a->step = step;
         app_save(a);
@@ -674,18 +702,99 @@ int run_text(app *a)
             if (r == QUIT) return 1;
             r = 0;
             break;
-        case S_VERIFY: run_runner(a, 1); break;
+        case S_VERIFY: fails = run_runner(a, 1); break;
         }
         if (r == QUIT) {
             app_save(a);
             printf("\nStopped. Your answers (not the passwords or tokens) are saved, run it again to pick up.\n");
             return 1;
         }
-        if (r == BACK) step = step > S_TARGET ? step - 1 : S_TARGET;
-        else step++;
+        if (r == BACK) step = step > S_TARGET ? step_from(&a->c, step, -1) : S_TARGET;
+        else {
+            if (step == S_TARGET) app_prefill(a);
+            step = step_from(&a->c, step, 1);
+        }
+        if (step < S_TARGET) step = S_TARGET;
     }
     a->step = S_DONE;
     app_save(a);
     done_screen(a);
-    return 0;
+    return fails ? 1 : 0;
+}
+
+static int refuse(const char *step, const char *why)
+{
+    fprintf(stderr, "%s%s\n", step, why);
+    return 2;
+}
+
+int run_unattended(app *a)
+{
+    char why[400], line[300];
+    sbuf o = {0};
+    cfg *c = &a->c;
+    colors_init();
+    banner(a);
+    if (!cfg_check_step(c, S_TARGET, why, sizeof(why), NULL)) return refuse("Target: ", why);
+    if (cfg_remote(c)) {
+        int k = app_hostkey(a, &o);
+        if (k < 0) return refuse("Target: ", o.s);
+        if (k == 1 && a->mode == EX_REAL && (strncmp(a->trust, "SHA256:", 7) || strlen(a->trust) < 50 || !strstr(o.s, a->trust))) {
+            fprintf(stderr, "%s", o.s);
+            return refuse("", "The host key is new. If one of these is right, add it to the answers as trust_host=SHA256:... and run this again.");
+        }
+        if (k == 1) app_trust_host(a);
+        sb_clear(&o);
+    }
+    printf("Checking the machine...\n");
+    if (app_probe(a, &o)) return refuse("", o.s ? o.s : "the machine check did not work");
+    sb_free(&o);
+    print_hw(a);
+    if (cfg_found(c)) printf("\nCinder already lives in %s: %s\n", cfg_get(c, F_FOUND), choice_at(FIELDS[F_EXISTING].choices, cfg_int(c, F_EXISTING), line, sizeof(line)));
+    if (!cfg_get(c, F_LAN_IP)[0]) cfg_set(c, F_LAN_IP, a->h.lan_ip);
+    for (int s = S_TARGET; s < S_REVIEW; s++)
+        if (!app_gate(a, s, why, sizeof(why), NULL)) {
+            snprintf(line, sizeof(line), "%s: ", STEP_NAMES[s]);
+            return refuse(line, why);
+        }
+    if (app_check_sudo(a, why, sizeof(why))) return refuse("Target: ", why);
+    a->step = S_REVIEW;
+    app_save(a);
+    app_review_text(a, &o);
+    marked(o.s);
+    sb_free(&o);
+    int fails = 0;
+    for (int verify = 0; verify < 2; verify++) {
+        runner r = {0};
+        a->step = verify ? S_VERIFY : S_INSTALL;
+        runner_begin(a, &r, verify);
+        ex_line_hook = print_line;
+        while (!r.finished && !r.failed) {
+            sb_clear(&o);
+            int quiet = runner_step(a, &r, &o);
+            for (char *p = o.s; p && *p;) {
+                char *nl = strchr(p, '\n');
+                if (nl) *nl = 0;
+                if (!strncmp(p, "== ", 3)) printf("\n%s%s%s\n", RED, p, OFF);
+                else if (!strncmp(p, "!! ", 3)) errline(p + 3);
+                p = nl ? nl + 1 : NULL;
+            }
+            fflush(stdout);
+            if (!quiet) usleep(30000);
+        }
+        ex_line_hook = NULL;
+        if (r.failed) {
+            printf("\nStopped there. The full log is in %s/install.log\n", a->state_dir);
+            runner_free(&r);
+            return 1;
+        }
+        if (verify) printf("\n%s", r.summary.s ? r.summary.s : "");
+        fails = r.fails;
+        runner_free(&r);
+    }
+    sb_free(&o);
+    a->step = S_DONE;
+    app_save(a);
+    done_screen(a);
+    return fails ? 1 : 0;
 }

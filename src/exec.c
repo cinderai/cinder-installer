@@ -14,6 +14,14 @@
 #include "core.h"
 
 void (*ex_line_hook)(const char *line);
+int (*ex_tick)(void);
+
+void ex_stop(executor *e, job *j)
+{
+    if (j->pid <= 0) return;
+    ex_log(e, "---- stopped by the user ----");
+    kill(-j->pid, SIGTERM);
+}
 
 void ex_init(executor *e, int mode, const char *state_dir)
 {
@@ -254,7 +262,7 @@ int ex_start(executor *e, job *j, const char *script, int root, int readonly, co
         redact(e, script, &r);
         fake_lines(r.s, &j->fake, e->mode == EX_DRY);
         sb_free(&r);
-        j->fake_ms = e->mode == EX_TEST ? 500 : 0;
+        j->fake_ms = e->mode != EX_TEST || getenv("CINDER_TEST_FAST") ? 0 : 500;
         return 0;
     }
     if (root && e->sudo == SUDO_PASS && (!sudo_pass || !*sudo_pass)) {
@@ -379,6 +387,7 @@ int ex_run(executor *e, const char *script, int root, int readonly, const char *
     while (!ex_poll(e, &j, out)) {
         struct timespec ts = {0, 20 * 1000000L};
         nanosleep(&ts, NULL);
+        if (ex_tick && ex_tick()) ex_stop(e, &j);
     }
     int code = j.code;
     sb_free(&j.buf);
@@ -390,8 +399,14 @@ static int wait_pid(int pid)
 {
     int st;
     if (pid < 0) return -1;
-    while (waitpid(pid, &st, 0) < 0)
-        if (errno != EINTR) return -1;
+    for (;;) {
+        int r = waitpid(pid, &st, WNOHANG);
+        if (r == pid) break;
+        if (r < 0 && errno != EINTR) return -1;
+        struct timespec ts = {0, 20 * 1000000L};
+        nanosleep(&ts, NULL);
+        if (ex_tick && ex_tick()) kill(-pid, SIGTERM);
+    }
     return WIFEXITED(st) ? WEXITSTATUS(st) : 128;
 }
 
@@ -510,6 +525,7 @@ int ex_local(executor *e, const char *const *argv, sbuf *out)
     while (!ex_poll(e, &j, &tmp)) {
         struct timespec ts = {0, 20 * 1000000L};
         nanosleep(&ts, NULL);
+        if (ex_tick && ex_tick()) ex_stop(e, &j);
     }
     ex_line_hook = hook;
     if (out && tmp.s) sb_add(out, tmp.s);

@@ -45,15 +45,17 @@ SYSTEMCTL=${SYSTEMCTL:-systemctl}
 GH_TOKEN=${GH_TOKEN:-}
 
 mode=run
+now=0
 case "${1:-}" in
   "") ;;
   --dry-run) mode=dry ;;
   --status) mode=status ;;
-  -h|--help) echo "usage: cinder-update.sh [--dry-run|--status]"; exit 0 ;;
+  --now) now=1 ;;
+  -h|--help) echo "usage: cinder-update.sh [--now|--dry-run|--status]"; exit 0 ;;
   *) echo "unknown option $1" >&2; exit 2 ;;
 esac
 
-if [ "$mode" = run ] && [ "$AUTO_UPDATE_ENABLED" != 1 ]; then
+if [ "$mode" = run ] && [ "$now" = 0 ] && [ "$AUTO_UPDATE_ENABLED" != 1 ]; then
   exit 0
 fi
 
@@ -332,7 +334,7 @@ for part in $PARTS; do
   if [ "$avail" = "?" ]; then state="cannot read the $ch versions"
   elif [ -z "$avail" ]; then state="no $ch release yet"
   elif [ "$avail" = "$cur" ]; then state="up to date"
-  elif [ "$avail" = "$fail" ]; then state="skipped, failed before"
+  elif [ "$avail" = "$fail" ] && [ "$now" = 0 ]; then state="skipped, failed before"
   else
     state="update ready"
     pending="$pending $part"
@@ -351,7 +353,8 @@ if [ "$mode" = status ]; then
 fi
 
 if [ -z "$pending" ]; then
-  [ "$mode" = dry ] && printf '%snothing to update\n' "$plan"
+  if [ "$mode" = dry ] || [ "$now" = 1 ]; then printf '%snothing to update\n' "$plan"; fi
+  if [ "$now" = 1 ]; then case "$plan" in *"cannot read"*) exit 4 ;; esac; fi
   exit 0
 fi
 
@@ -366,9 +369,10 @@ if [ "$mode" = dry ]; then
   exit 0
 fi
 
-why=$(busy)
+if [ "$now" = 1 ] && ! sc is-active --quiet "$SERVICE"; then why=; else why=$(busy); fi
 if [ -n "$why" ]; then
   log "updates ready for $pending, waiting: $why"
+  if [ "$now" = 1 ]; then echo "try again when she is free"; exit 3; fi
   exit 0
 fi
 
