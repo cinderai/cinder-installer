@@ -66,7 +66,7 @@ jobs:
         if: matrix.shell == 'sh' && matrix.gpu == 'nvidia'
         run: |
           sh install.sh --build-only
-          (for i in $(seq 38); do printf '\n'; done; printf '3\n\ny\n2\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu nvidia > au.txt
+          (for i in $(seq 42); do printf '\n'; done; printf '3\n\ny\n2\ny\n'; yes '' | head -n 150) | ./build/cinder-installer --test --text --gpu nvidia > au.txt
           grep -q "Auto-update: on, every 30 minutes, follows dev. Every installed part" au.txt
           grep -q "enable --now cinder-update.timer" au.txt
           grep -q "AUTO_UPDATE_ENABLED=1" au.txt
