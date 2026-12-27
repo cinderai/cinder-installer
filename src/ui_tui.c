@@ -396,7 +396,7 @@ static void field_row(tui *t, int f)
     snprintf(r->a, sizeof(r->a), "%s", d->label);
     if (d->kind == K_BOOL) snprintf(r->b, sizeof(r->b), "%s", cfg_on(&t->a->c, f) ? "[x] yes" : "[ ] no");
     else if (d->kind == K_CHOICE) choice_at(d->choices, cfg_int(&t->a->c, f), r->b, sizeof(r->b));
-    else if (d->kind == K_SECRET) snprintf(r->b, sizeof(r->b), "%s", *v ? "********" : cfg_found(&t->a->c) ? "(empty keeps the old one)" : "(empty)");
+    else if (d->kind == K_SECRET) snprintf(r->b, sizeof(r->b), "%s", *v ? "********" : cfg_found(&t->a->c) && d->step != S_TARGET ? "(empty keeps the old one)" : "(empty)");
     else snprintf(r->b, sizeof(r->b), "%s", *v ? v : "(empty)");
     r->style = !cfg_check(&t->a->c, f, e, sizeof(e)) ? BAD : *v || d->kind == K_BOOL ? N : DIM;
 }
@@ -1355,16 +1355,17 @@ static void run_tick(tui *t)
         return;
     }
     if (!t->run.failed) return;
-    static const opt o[3] = {{"Try that step again", 0, 0, 0}, {"Skip it and go on", 0, 0, 0}, {"Stop here", 0, 0, 0}};
+    static const opt o[4] = {{"Try that step again", 0, 0, 0}, {"Go back and change my answers", 0, 0, 0}, {"Skip it and go on", 0, 0, 0}, {"Stop here", 0, 0, 0}};
     char m[900];
     const char *s = t->log.s ? t->log.s : "", *p = s + t->log.len;
     int n = 0;
     while (p > s && n < 6) n += *--p == '\n';
     snprintf(m, sizeof(m), "%.500s\nThe whole log is in %s/install.log", *p == '\n' ? p + 1 : p, a->state_dir);
-    int k = choose(t, "That step failed", m, o, 3, 0);
+    int k = choose(t, "That step failed", m, o, 4, 0);
     if (k == 0) runner_retry(&t->run);
-    else if (k == 1) runner_skip(&t->run);
-    else if (k == 2 || t->quit) t->quit = 1;
+    else if (k == 1 && a->step == S_INSTALL) t->run_on = 0, a->done[0] = 0, enter(t, S_REVIEW);
+    else if (k == 2) runner_skip(&t->run);
+    else if (k == 3 || t->quit) t->quit = 1;
 }
 
 static int loop(tui *t)

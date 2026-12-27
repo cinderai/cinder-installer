@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -858,7 +859,9 @@ static void prefill_env(app *a, const char *k, const char *v)
     if (!strcmp(k, "IMAGE_URL")) prefill_server(a, PK_IMAGE, v);
     if (!strcmp(k, "LOCAL_MODEL")) prefill_model(a, PK_CHAT, v);
     if (!strcmp(k, "VISION_MODEL")) prefill_model(a, PK_VISION, v);
-    if (!strcmp(k, "CINDER_BRIDGE")) cfg_set(&a->c, F_BROWSER, *v == '1' ? "1" : "0");
+    int off = !strcasecmp(v, "off") || !strcmp(v, "0") || !strcasecmp(v, "no") || !strcasecmp(v, "false");
+    if (!strcmp(k, "CINDER_BRIDGE")) cfg_set(&a->c, F_BROWSER, off ? "0" : "1");
+    if (!strcmp(k, "CINDER_AVATAR")) cfg_set(&a->c, F_AVATAR, off ? "0" : "1");
     for (int i = 0; i < PK_COUNT; i++) {
         size_t n = strlen(brains[i]);
         if (strncmp(k, brains[i], n) || k[n] != '_') continue;
@@ -920,7 +923,7 @@ int app_prefill(app *a)
     sb_add(&s, "P=");
     shq(&s, a->h.found);
     sb_add(&s, "\n[ -r \"$P/cinder.env\" ] || exit 5\n"
-               "sed -n -e '/_API_KEY=/d' -e 's/^\\(WEB_PORT\\|WEB_OWNER_USER\\|ALLOWED_GUILD_ID\\|OWNER_ID\\|OLLAMA_URL\\|LOCAL_MODEL\\|VISION_MODEL\\|WHISPER_URL\\|TTS_URL\\|IMAGE_URL\\|CINDER_BRIDGE\\|CINDER_BRIDGE_PORT\\|WHISPER_HOTWORDS\\|TTS_VOICE\\)=/@@ENV|&/p' "
+               "sed -n -e '/_API_KEY=/d' -e 's/^\\(WEB_PORT\\|WEB_OWNER_USER\\|ALLOWED_GUILD_ID\\|OWNER_ID\\|OLLAMA_URL\\|LOCAL_MODEL\\|VISION_MODEL\\|WHISPER_URL\\|TTS_URL\\|IMAGE_URL\\|CINDER_BRIDGE\\|CINDER_AVATAR\\|CINDER_BRIDGE_PORT\\|WHISPER_HOTWORDS\\|TTS_VOICE\\)=/@@ENV|&/p' "
                "-e 's/^\\(LLM\\|VISION\\|WHISPER\\|TTS\\|IMAGE\\|HELPER\\)_\\(PROVIDER\\|BASE_URL\\|MODEL\\)=/@@ENV|&/p' \"$P/cinder.env\"\n"
                "for u in /etc/systemd/system/cinder-*.service \"$HOME\"/.config/systemd/user/cinder-*.service; do [ -f \"$u\" ] && echo \"@@UNIT|$(basename \"$u\" .service)\"; done\n"
                "sed -n 's/^\\(https\\{0,1\\}:.*\\) {$/@@SITE|\\1/p' \"$P/proxy/Caddyfile\" 2>/dev/null | head -n1\n"

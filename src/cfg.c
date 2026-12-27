@@ -105,6 +105,7 @@ const field FIELDS[F_COUNT] = {
     [F_IMAGE] = {"image", "Picture generation", "Lets her draw. Cinder's own picture server on NVIDIA, stable-diffusion.cpp on AMD, Intel and the CPU (a small turbo model there, about a minute per picture on a CPU).", "1", K_BOOL, S_WHAT, NULL, NULL},
     [F_BROWSER] = {"browser", "Browser extension", "cinder-browser, a Brave extension so she can browse properly. You load it into Brave yourself after the install.", "0", K_BOOL, S_WHAT, NULL, bot_on},
     [F_DESKTOP] = {"desktop", "Her desktop", "Her own XFCE session on a virtual display (:2) plus the tools she uses on it (xdotool, wmctrl, tesseract, ffmpeg). Needs XFCE on the machine.", "0", K_BOOL, S_WHAT, NULL, NULL},
+    [F_AVATAR] = {"avatar", "Her avatar", "The animated picture of her on the dashboard, also used as a stream overlay. It is only a web page, so it works on a server without a screen.", "1", K_BOOL, S_WHAT, NULL, bot_on},
     [F_VNC] = {"vnc", "Add a VNC server", "", "0", K_BOOL, S_TARGET, NULL, hidden},
     [F_SUDOERS] = {"sudoers", "Let the bot start her desktop apps (sudo rule)", "The bot starts her terminal, desktop and game apps in her own cinder account with sudo -n systemd-run. This adds a sudo rule so the service user can run systemd-run, systemctl and install as root without a password. That is close to full root for that account, so only turn it on if you want those tools.", "1", K_BOOL, S_WHAT, NULL, sudoers_shown},
     [F_M_CHAT_MODE] = {"m_chat_mode", "Chat model", "", "0", K_CHOICE, S_MODELS, MODEL_CHOICES, hidden},
@@ -672,7 +673,7 @@ const char *ENV_MANAGED = "DISCORD_TOKEN ALLOWED_GUILD_ID OWNER_ID DEEPSEEK_API_
                           "VISION_PROVIDER VISION_BASE_URL VISION_API_KEY HELPER_PROVIDER HELPER_BASE_URL HELPER_API_KEY HELPER_MODEL IMAGE_URL WHISPER_URL TTS_URL "
                           "WHISPER_PROVIDER WHISPER_BASE_URL WHISPER_API_KEY WHISPER_MODEL TTS_PROVIDER TTS_BASE_URL TTS_API_KEY TTS_MODEL IMAGE_PROVIDER IMAGE_BASE_URL IMAGE_API_KEY IMAGE_MODEL "
                           "WHISPER_HOTWORDS TTS_VOICE HF_HOME WHISPER_DEVICE WHISPER_COMPUTE LLM_TIMEOUT DECIDE_TIMEOUT CONTEXT_TOKENS KEEP_WARM PIPER_DIR IMAGE_CHECKPOINT CINDER_ROOT CINDER_UI "
-                          "WEB_KEY WEB_PORT WEB_BIND BASE_PATH WEB_OWNER_USER CINDER_DESKTOP DESKTOP_DISPLAY SCREEN_DISPLAY CINDER_BRIDGE CINDER_BRIDGE_BIND CINDER_BRIDGE_PORT CINDER_BRIDGE_TOKEN";
+                          "WEB_KEY WEB_PORT WEB_BIND BASE_PATH WEB_OWNER_USER CINDER_DESKTOP CINDER_AVATAR DESKTOP_DISPLAY SCREEN_DISPLAY CINDER_BRIDGE CINDER_BRIDGE_BIND CINDER_BRIDGE_PORT CINDER_BRIDGE_TOKEN";
 
 static void kv(sbuf *b, const char *k, const char *v) { sb_addf(b, "%s=%s\n", k, v ? v : ""); }
 
@@ -783,6 +784,7 @@ void render_env(const cfg *c, const char *prefix, const model_list *ml, sbuf *ou
     kv(out, "BASE_PATH", "/cinder");
     kv(out, "WEB_OWNER_USER", cfg_get(c, F_DASH_USER));
     kv(out, "CINDER_DESKTOP", cfg_on(c, F_DESKTOP) ? "on" : "off");
+    kv(out, "CINDER_AVATAR", cfg_on(c, F_AVATAR) ? "on" : "off");
     if (cfg_on(c, F_DESKTOP)) {
         kv(out, "DESKTOP_DISPLAY", ":2");
         kv(out, "SCREEN_DISPLAY", ":2");

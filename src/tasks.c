@@ -475,6 +475,18 @@ static void container_tasks(const cfg *c, const hw *h, const char *prefix, task_
     doesf(t, "put them in %s/container and show the command that starts her (it does not start the container itself yet)", prefix);
 }
 
+#define CONFIG_VERDICT                                                                                                              \
+    "r=0; v=$(check_config) || r=$?\n"                                                                                              \
+    "case $r in 0) ok settings \"her own config check is happy\" ;; 9) ok settings \"$v\" ;; *) bad settings \"her config check says:\" ;; esac\n" \
+    "if [ $r != 9 ]; then printf '%s\\n' \"$v\" | sed -n 's/^  \\(fix\\|note\\)  *\\(.*\\)/CHECK|\\1|note|\\2/p'; fi\n"
+
+static const char CHECK_CONFIG[] =
+    "check_config() {\n"
+    "  if ! grep -q CINDER_DESKTOP \"$P/cs/cinder.env.example\" 2>/dev/null; then echo \"this build of her has no config check\"; return 9; fi\n"
+    "  if [ ! -f \"$P/app/persona.md\" ]; then echo \"persona.md is missing in $P/app, install cinder-ui again\"; return 78; fi\n"
+    "  (cd \"$P/cs\" && CINDER_ROOT=\"$P/app\" CINDER_UI=\"$P/cs/ui\" LD_LIBRARY_PATH=\"$P/cs\" ./cinder config check --env \"$P/cinder.env\" 2>&1)\n"
+    "}\n";
+
 static void seed_switches(const cfg *c, task *t)
 {
     sb_addf(&t->script, "python3 - \"$P/app/data\" %d <<'CINDER_PY_END'\n"
@@ -900,6 +912,9 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
             own(&t->script, c, "\"$P/app/persona.md\" \"$P/cs/persona.md\"");
             does(t, "use your persona file %s (the stock one is kept as persona.md.orig)", cfg_get(c, F_PERSONA));
         }
+        sb_add(&t->script, CHECK_CONFIG);
+        sb_add(&t->script, "r=0; check_config || r=$?\n[ $r != 78 ] || fail \"her config check found something to fix, the lines above say what. Go back, change it and run this again\"\n");
+        does(t, "run her own config check on it and stop if something needs fixing%s", "");
     }
 
     char svcs[512];
@@ -958,7 +973,7 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
             task_unit(&t->script, c, "cinder-image", "Cinder pictures", "", "WorkingDirectory=@P@/app/services\nEnvironmentFile=@P@/cinder.env\nEnvironment=HF_HOME=@P@/hf\nExecStart=@P@/venv-services/bin/uvicorn image_server:app --host 127.0.0.1 --port 7870\n", 1);
         if (bot)
             task_unit(&t->script, c, "cinder-bot", "Cinder Discord bot", local_on(c, MK_CHAT) || local_on(c, MK_VISION) ? "ollama.service" : "",
-                 "WorkingDirectory=@P@/cs\nEnvironmentFile=@P@/cinder.env\nEnvironment=CINDER_ROOT=@P@/app\nEnvironment=CINDER_UI=@P@/cs/ui\nEnvironment=LD_LIBRARY_PATH=@P@/cs\nExecStart=@P@/cs/cinder\n", 0);
+                 "WorkingDirectory=@P@/cs\nEnvironmentFile=@P@/cinder.env\nEnvironment=CINDER_ROOT=@P@/app\nEnvironment=CINDER_UI=@P@/cs/ui\nEnvironment=LD_LIBRARY_PATH=@P@/cs\nExecStart=@P@/cs/cinder\nRestartPreventExitStatus=78\n", 0);
         sb_addf(&t->script, "$SC daemon-reload\nfor s in %s; do\n  $SC enable \"$s\" >/dev/null 2>&1 || fail \"cant enable $s\"\n  $SC restart \"$s\" || fail \"$s did not start: journalctl %s-u $s -n 50\"\n  say \"$s started\"\ndone\n", svcs, sys ? "" : "--user ");
         snprintf(tmp, sizeof(tmp), "write %s units and enable + start: %s", sys ? "system" : "user", svcs);
         does(t, "%s", tmp);
@@ -1015,17 +1030,19 @@ void verify_build(const cfg *c, const model_list *ml, task_list *out)
                        "ok() { echo \"CHECK|$1|ok|$2\"; }\nbad() { echo \"CHECK|$1|fail|$2\"; }\n");
     if (cfg_user_units(c)) sb_add(&t->script, "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"\nSC=\"systemctl --user\"\nJ=\"journalctl --user\"\n");
     else sb_add(&t->script, "SC=systemctl\nJ=journalctl\n");
+    if (cfg_on(c, F_BOT)) sb_add(&t->script, CHECK_CONFIG);
     if (cfg_updating(c)) {
         sb_add(&t->script, "if [ \"$SC\" = systemctl ]; then UD=/etc/systemd/system; else UD=\"$HOME/.config/systemd/user\"; fi\n"
                            "for f in \"$UD\"/cinder-*.service; do\n  s=$(basename \"$f\" .service)\n  $SC is-enabled --quiet \"$s\" 2>/dev/null || continue\n"
                            "  if $SC is-active --quiet \"$s\"; then ok \"$s\" \"running\"; else bad \"$s\" \"not running. Look at: $J -u $s -n 50\"; fi\ndone\n"
-                           "if [ \"$(stat -c %a \"$P/cinder.env\" 2>/dev/null)\" = 600 ]; then ok config \"cinder.env is mode 600\"; else bad config \"cinder.env is missing or not mode 600: chmod 600 $P/cinder.env\"; fi\n");
+                           "if [ \"$(stat -c %a \"$P/cinder.env\" 2>/dev/null)\" = 600 ]; then ok config \"cinder.env is mode 600\"; else bad config \"cinder.env is missing or not mode 600: chmod 600 $P/cinder.env\"; fi\n" CONFIG_VERDICT);
         does(t, "check that every Cinder service on the machine runs%s", "");
         return;
     }
     sb_addf(&t->script, "for s in %s; do\n  if $SC is-active --quiet \"$s\"; then ok \"$s\" \"running\"; else bad \"$s\" \"not running. Look at: $J -u $s -n 50\"; fi\ndone\n", svcs);
     if (cfg_on(c, F_BOT)) {
         sb_add(&t->script, "if [ -f \"$P/cinder.env\" ] && [ \"$(stat -c %a \"$P/cinder.env\")\" = 600 ]; then ok config \"cinder.env is mode 600\"; else bad config \"cinder.env is missing or not mode 600: chmod 600 $P/cinder.env\"; fi\n"
+                           CONFIG_VERDICT
                            "i=0; up=0\nwhile [ $i -lt 45 ]; do if $J -u cinder-bot --since '-30min' --no-pager 2>/dev/null | grep -q 'cinder is up as'; then up=1; break; fi; i=$((i+1)); sleep 2; done\n"
                            "if [ $up = 1 ]; then ok login \"she logged in to Discord\"; else bad login \"no login seen yet. Check the token and guild id, then: $J -u cinder-bot -n 80\"; fi\n");
         if (cfg_int(c, F_DAVE) != 2) sb_add(&t->script, "if [ -s \"$P/cs/libdave.so\" ]; then ok voice \"libdave is in place\"; else bad voice \"libdave.so missing in $P/cs, voice calls will fail\"; fi\n");
@@ -1100,7 +1117,8 @@ int verify_parse(const char *text, sbuf *summary)
             if (st && msg) {
                 *st++ = 0;
                 *msg++ = 0;
-                if (!strcmp(st, "ok")) oks++, sb_addf(&good, "  ok    %-14s %s\n", name, msg);
+                if (!strcmp(st, "note")) sb_addf(!strcmp(name, "fix") ? &bad : &good, "  %-5s %s\n", name, msg);
+                else if (!strcmp(st, "ok")) oks++, sb_addf(&good, "  ok    %-14s %s\n", name, msg);
                 else fails++, sb_addf(&bad, "  FAIL  %-14s %s\n", name, msg);
             }
         }
