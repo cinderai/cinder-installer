@@ -20,7 +20,7 @@ git clone https://github.com/cinderai/cinder-installer; cd cinder-installer; sh 
 
 If there is a display you get a window. On a server, over SSH, or when the window can't open, the same steps run full screen in your terminal. Nothing is installed until you say so on the Review step.
 
-Flags go on the end. With the first line that's `| sh -s -- --tui`, with the second one it is `sh install.sh --tui`.
+Flags go on the end, after `-s --` for the first line (`| sh --test` doesn't work, sh takes the flag for itself). With the first line that's `| sh -s -- --tui`, with the second one it is `sh install.sh --tui`.
 
 | flag | what it does |
 |---|---|
