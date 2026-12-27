@@ -1,4 +1,4 @@
-#define _DEFAULT_SOURCE
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -451,7 +451,7 @@ static void target_view(tui *t)
     }
     act_row(t, A_CHECK, 0, a->have_hw ? "Check the machine again" : "Check the machine", a->have_hw ? "" : "nothing is changed");
     if (!a->have_hw) return;
-    if (!cfg_container(c) && !cfg_updating(c) && !app_scan_net(a, net, sizeof(net))) {
+    if (!cfg_updating(c) && !app_scan_net(a, net, sizeof(net))) {
         snprintf(line, sizeof(line), "Look for servers on the local network (%s.0/24)", net);
         act_row(t, A_LAN_SCAN, 0, line, a->lan_scanned ? "done, again?" : "");
     }
@@ -467,7 +467,10 @@ static void target_view(tui *t)
     say(t, N, line);
     snprintf(line, sizeof(line), "  Desktop: %s", desk_text(h, d, sizeof(d)));
     say(t, N, line);
-    if (cfg_container(c)) return;
+    if (cfg_container(c)) {
+        servers_view(t);
+        return;
+    }
     if (cfg_found(c)) {
         gap(t);
         snprintf(line, sizeof(line), "!Cinder already lives in %s", cfg_get(c, F_FOUND));
@@ -961,7 +964,7 @@ static int check_machine(tui *t)
     if (r) note(t, BAD, t->stopped ? "stopped" : o.s ? o.s : "the check did not work");
     sb_free(&o);
     if (r || t->quit) return -1;
-    if (!a->scanned && !cfg_updating(&a->c) && !cfg_container(&a->c)) scan(t, 0);
+    if (!a->scanned && !cfg_updating(&a->c)) scan(t, 0);
     t->sel = t->top = 0;
     return 0;
 }
@@ -1141,39 +1144,41 @@ static void pick_provider(tui *t, int k)
 
 static void pick_part(tui *t, int k)
 {
-    enum { O_SERVER, O_LOCAL, O_PRESET, O_PATH, O_URL, O_API, O_OFF, O_ON };
+    enum { WAY_SERVER, WAY_LOCAL, WAY_PRESET, WAY_PATH, WAY_URL, WAY_API, WAY_OFF, WAY_ON };
     app *a = t->a;
     static const int on[MK_COUNT] = {F_OLLAMA, F_OLLAMA, F_STT, F_TTS, F_IMAGE};
     static opt o[40];
     char s[300], m[400] = "", b[VAL_CAP];
-    int n = 0, fits = 0;
+    int n = 0, fits = 0, was = 0;
     memset(o, 0, sizeof(o));
 #define OPT(what, ...) (snprintf(o[n].s, sizeof(o[n].s), __VA_ARGS__), o[n++].id = (what))
-    if (k < MK_COUNT && !model_enabled(&a->c, k)) cfg_set(&a->c, on[k], "1");
+    if (k < MK_COUNT && !model_enabled(&a->c, k)) was = 1, cfg_set(&a->c, on[k], "1");
     for (int i = 0; k < MK_COUNT && i < a->found.n && n < 28; i++) {
         if (!server_fits(&a->found.s[i], k)) continue;
         o[n].arg = i, fits++;
-        OPT(O_SERVER, "Use %s", server_text(&a->found.s[i], s, sizeof(s)));
+        OPT(WAY_SERVER, "Use %s", server_text(&a->found.s[i], s, sizeof(s)));
     }
     if (k < MK_COUNT) {
         const model *d = model_default_be(&a->models, k, kind_be(&a->c, k), a->h.ram_mb, a->h.vram_mb);
-        if (d) OPT(O_LOCAL, "Install it here: %s, %d MB", d->label, d->size_mb);
-        OPT(O_PRESET, "Install another model from the list");
-        OPT(O_PATH, "Use a model file that is already on the machine");
-        OPT(O_URL, "Type the address of a server");
+        int box = cfg_container(&a->c), can = !box || k <= PK_STT;
+        if (d && can) OPT(WAY_LOCAL, box ? "Run it in a container: %s, %d MB" : "Install it here: %s, %d MB", d->label, d->size_mb);
+        if (can) OPT(WAY_PRESET, "Install another model from the list");
+        if (!box) OPT(WAY_PATH, "Use a model file that is already on the machine");
+        OPT(WAY_URL, "Type the address of a server");
     }
-    OPT(O_API, "Use an online provider with an API key");
-    OPT(O_OFF, k == PK_CHAT || k == PK_VISION ? "Turn chat and vision off" : "Turn it off");
+    OPT(WAY_API, "Use an online provider with an API key");
+    OPT(WAY_OFF, k == PK_CHAT || k == PK_VISION ? "Turn chat and vision off" : "Turn it off");
 #undef OPT
     int i = choose(t, PARTS[k], k >= MK_COUNT ? "She can pass hard questions on to a bigger model." : fits ? "" : a->lan_scanned ? "No server for this part was found." : "No server for this part was found yet. The Target step can also look on your local network.", o, n, 0);
+    if (i < 0 && was) cfg_set(&a->c, on[k], "0");
     if (i < 0) return;
     switch (o[i].id) {
-    case O_SERVER:
+    case WAY_SERVER:
         if (app_use_server(a, k, o[i].arg, m, sizeof(m))) return note(t, BAD, m);
         return note(t, strstr(m, "pull") ? WARN : GOOD, m);
-    case O_LOCAL: app_use_local(a, k); return;
-    case O_PRESET: pick_preset(t, k); return;
-    case O_PATH:
+    case WAY_LOCAL: app_use_local(a, k); return;
+    case WAY_PRESET: pick_preset(t, k); return;
+    case WAY_PATH:
         b[0] = 0;
         if (!edit(t, "Model file", "Full path on the target. Chat and vision take a .gguf, speech a faster-whisper folder, voice a Piper .onnx, pictures an SDXL .safetensors.", b, sizeof(b), 0, -1)) return;
         if (b[0] != '/' || !envval_ok(b) || strchr(b, ' ')) return note(t, BAD, "that needs to be a full path with no spaces");
@@ -1181,7 +1186,7 @@ static void pick_part(tui *t, int k)
         cfg_set(&a->c, model_mode_field(k), "1");
         cfg_set(&a->c, model_value_field(k), b);
         return;
-    case O_URL: {
+    case WAY_URL: {
         b[0] = 0;
         if (!edit(t, "Server address", k <= PK_VISION ? "An Ollama server, like 192.0.2.30:11434. An OpenAI-compatible one ends in /v1." : "A Cinder service on another machine, like 192.0.2.30. The usual port is filled in.", b, sizeof(b), 0, -1)) return;
         busy(t, "asking that server");
@@ -1189,8 +1194,8 @@ static void pick_part(tui *t, int k)
         idle(t);
         return note(t, r ? BAD : strstr(m, "nothing") ? WARN : GOOD, m);
     }
-    case O_API: pick_provider(t, k); return;
-    case O_OFF:
+    case WAY_API: pick_provider(t, k); return;
+    case WAY_OFF:
         if (k == PK_HELPER) cfg_set(&a->c, F_AP_HELPER, "");
         else cfg_set(&a->c, on[k], "0");
     }

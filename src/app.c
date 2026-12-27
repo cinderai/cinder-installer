@@ -165,6 +165,11 @@ int app_probe(app *a, sbuf *out)
         if (a->h.found_user[0]) cfg_set(&a->c, F_SVC_USER, a->h.found_user);
         if (!had && a->done[0] && !a->given[F_EXISTING]) cfg_set(&a->c, F_EXISTING, "1");
     }
+    if (cfg_container(&a->c)) {
+        if (!a->h.nvidia && !a->given[F_PROFILE]) cfg_set(&a->c, F_PROFILE, "1");
+        if (local_on(&a->c, MK_TTS) && !a->given[F_TTS]) cfg_set(&a->c, F_TTS, "0");
+        if (local_on(&a->c, MK_IMAGE) && !a->given[F_IMAGE]) cfg_set(&a->c, F_IMAGE, "0");
+    }
     snprintf(num, sizeof(num), "%d", a->h.ram_mb);
     cfg_set(&a->c, F_RAM, num);
     if (!cfg_get(&a->c, F_LAN_IP)[0] && a->h.lan_ip[0]) cfg_set(&a->c, F_LAN_IP, a->h.lan_ip);
@@ -285,7 +290,8 @@ void app_test_preview(app *a, sbuf *out)
     char prefix[VAL_CAP];
     resolve_prefix(&a->c, a->h.home, prefix, sizeof(prefix));
     sbuf env = {0}, red = {0};
-    render_env(&a->c, prefix, &a->models, &env);
+    if (cfg_container(&a->c)) render_container_env(&a->c, &a->models, &env);
+    else render_env(&a->c, prefix, &a->models, &env);
     ex_secrets_from(&a->ex, &a->c);
     redact(&a->ex, env.s, &red);
     if (a->mode == EX_TEST && a->test_dir[0]) {
@@ -295,7 +301,7 @@ void app_test_preview(app *a, sbuf *out)
         sb_addf(out, "Test mode wrote the config only here: %s (secrets shown as ****)\n\n", path);
     }
     sb_add(out, red.s);
-    if (cfg_on(&a->c, F_BOT)) {
+    if (cfg_on(&a->c, F_BOT) && !cfg_container(&a->c)) {
         sb_clear(&env);
         render_autoupdate(&a->c, prefix, &env);
         sb_addf(out, "\nauto-update.env:\n%s", env.s);
@@ -334,7 +340,7 @@ void app_free(app *a)
     memset(&a->c, 0, sizeof(a->c));
 }
 
-static int always_run(const char *id) { return !strcmp(id, "update") || !strcmp(id, "container") || !strcmp(id, "config") || !strcmp(id, "proxy") || !strcmp(id, "services") || !strcmp(id, "cleanup"); }
+static int always_run(const char *id) { return !strcmp(id, "update") || !strncmp(id, "container", 9) || !strcmp(id, "config") || !strcmp(id, "proxy") || !strcmp(id, "services") || !strcmp(id, "cleanup"); }
 
 static void host_pattern(app *a, char *out, size_t cap)
 {
@@ -698,6 +704,7 @@ int app_gate(app *a, int step, char *why, size_t cap, int *bad)
             int mode = cfg_int(c, model_mode_field(k));
             const char *v = cfg_get(c, model_value_field(k));
             if (!model_enabled(c, k)) continue;
+            if (cfg_container(c) && (mode == MM_PATH || ((k == MK_TTS || k == MK_IMAGE) && local_on(c, k)))) return *bad = model_mode_field(k), snprintf(why, cap, "%s can't run inside the container, point it at a server or turn it off", k == MK_TTS ? "her voice" : k == MK_IMAGE ? "the picture model" : "a model file"), 0;
             if (mode == MM_PATH && (v[0] != '/' || !envval_ok(v) || strchr(v, ' '))) return *bad = model_mode_field(k), snprintf(why, cap, "a model path needs to be an absolute path with no spaces"), 0;
             if ((mode == MM_DEFAULT || mode == MM_PRESET) && !model_pick(&a->models, c, k)) return *bad = model_mode_field(k), snprintf(why, cap, "pick something for every part"), 0;
         }
@@ -784,7 +791,10 @@ void app_done_text(app *a, sbuf *out)
     if (cfg_updating(c)) {
         sb_add(out, a->mode == EX_REAL ? "Cinder is up to date. Her dashboard address, logins and settings are the same as before.\n" : "A real run would have updated Cinder and kept every setting.\n");
     } else if (cfg_container(c)) {
-        sb_addf(out, "Her container files and cinder.env are in %s/container.\n", cfg_get(c, F_PREFIX));
+        sb_addf(out, "She runs in a container. From %s/cinder:\n"
+                     "  sh container/run.sh logs      follow her log\n  sh container/run.sh update    get the newest version\n  sh container/run.sh stop      stop her, she keeps her memory\n"
+                     "Her settings are in %s/cinder/container/cinder.env. Run sh container/run.sh after a change.\n"
+                     "The dashboard is on 127.0.0.1:8088 and wants a login proxy in front, cinder/docs/DEPLOY-NOTES.md shows one.\n", cfg_get(c, F_PREFIX), cfg_get(c, F_PREFIX));
     } else if (cfg_on(c, F_BOT)) {
         sb_addf(out, "Dashboard: %s\n", public_url(c, url, sizeof(url)));
         int l = cfg_int(c, F_LOGIN);

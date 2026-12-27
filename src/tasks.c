@@ -452,27 +452,105 @@ static void update_tasks(const cfg *c, const char *prefix, const char *ru, task_
     does(t, "leave cinder.env, the dashboard login, the keys, the models and her memories alone%s", "");
 }
 
-static void container_tasks(const cfg *c, const hw *h, const char *prefix, task_list *out)
+static void merge_env(sbuf *b, const char *file)
 {
-    task *t = task_add(out, "container", "Cinder in a container", 0);
+    sb_addf(b, "if [ -f \"%s\" ]; then\n  awk -v carry=\" %s \" -v managed=\" %s \" '\n"
+               "    function key(l) { return substr(l, 1, index(l, \"=\") - 1) }\n"
+               "    FNR == NR { if ($0 ~ /^[A-Z][A-Z0-9_]*=/) { k = key($0); if (!(k in old)) order[++n] = k; old[k] = substr($0, length(k) + 2) } next }\n"
+               "    /^[A-Z][A-Z0-9_]*=/ { k = key($0); seen[k] = 1; if ($0 == k \"=\" && index(carry, \" \" k \" \") && old[k] != \"\") { print k \"=\" old[k]; next } }\n"
+               "    { print }\n"
+               "    END { for (i = 1; i <= n; i++) if (!(order[i] in seen) && !index(managed, \" \" order[i] \" \")) print order[i] \"=\" old[order[i]] }\n"
+               "  ' \"%s\" \"%s.new\" > \"%s.merge\" && mv \"%s.merge\" \"%s.new\"\nfi\n", file, ENV_CARRY, ENV_MANAGED, file, file, file, file, file);
+}
+
+static int in_words(const char *words, const char *w, size_t n)
+{
+    for (const char *p = words; (p = strstr(p, w)); p++)
+        if ((p == words || p[-1] == ' ') && (p[n] == ' ' || !p[n])) return 1;
+    return 0;
+}
+
+void render_container_env(const cfg *c, const model_list *ml, sbuf *out)
+{
+    static const char skip[] = "CINDER_ROOT CINDER_UI HF_HOME PIPER_DIR IMAGE_CHECKPOINT WHISPER_DEVICE WHISPER_COMPUTE WEB_BIND WEB_PORT CINDER_DESKTOP CINDER_AVATAR CINDER_BRIDGE CINDER_BRIDGE_BIND CINDER_BRIDGE_PORT CINDER_BRIDGE_TOKEN";
+    sbuf env = {0};
+    render_env(c, "/cinder", ml, &env);
+    for (const char *p = env.s; p && *p;) {
+        const char *nl = strchr(p, '\n'), *eq = strchr(p, '=');
+        char k[64] = "", line[1200];
+        snprintf(line, sizeof(line), "%.*s", (int)(nl ? nl - p : (long)strlen(p)), p);
+        if (eq && (!nl || eq < nl) && (size_t)(eq - p) < sizeof(k)) snprintf(k, sizeof(k), "%.*s", (int)(eq - p), p);
+        p = nl ? nl + 1 : NULL;
+        if (k[0] && in_words(skip, k, strlen(k))) continue;
+        char *here = k[0] ? strstr(line, "//127.0.0.1") : NULL;
+        if (!strcmp(k, "OLLAMA_URL") && (local_on(c, MK_CHAT) || local_on(c, MK_VISION))) sb_add(out, "OLLAMA_URL=http://ollama:11434\n");
+        else if (!strcmp(k, "WHISPER_URL") && local_on(c, MK_STT)) sb_add(out, "WHISPER_URL=http://whisper:7871\n");
+        else if (here) sb_addf(out, "%.*s//host.docker.internal%s\n", (int)(here - line), line, here + 11);
+        else sb_addf(out, "%s\n", line);
+    }
+    sb_free(&env);
+}
+
+static const char *engine_for(const cfg *c, const hw *h)
+{
+    int e = cfg_int(c, F_ENGINE);
+    return e == 1 || (e == 0 && (h ? h->docker : 1)) ? "docker" : "podman";
+}
+
+static void container_tasks(const cfg *c, const hw *h, const model_list *ml, const char *prefix, task_list *out)
+{
+    int ollama = local_on(c, MK_CHAT) || local_on(c, MK_VISION), whisper = local_on(c, MK_STT);
+    const char *branch = channel_branch(channel_of(c, CP_BOT)), *ui = channel_branch(channel_of(c, CP_UI)), *e = engine_for(c, h);
+    char opts[64];
+    task *t = task_add(out, "container-files", "Get the container files", 0);
     if (!t) return;
     task_header(&t->script, c, prefix, h->user);
-    const char *branch = channel_branch(channel_of(c, CP_BOT));
-    int e = cfg_int(c, F_ENGINE);
-    sb_addf(&t->script, "S=\"$P/staging\"\nE=%s\n", e == 1 || (e == 0 && h->docker) ? "docker" : "podman");
-    sb_add(&t->script, "command -v \"$E\" >/dev/null 2>&1 || fail \"$E is not installed\"\n"
-                       "if \"$E\" compose version >/dev/null 2>&1; then DC=\"$E compose\"; elif [ \"$E\" = podman ] && command -v podman-compose >/dev/null 2>&1; then DC=podman-compose; else fail \"$E has no compose command, install it first\"; fi\n"
-                       "mkdir -p \"$S\" || fail \"cant write to $P, pick a folder you own (like ~/cinder) or run this as root\"\n");
     gh_token(&t->script, c);
-    sb_addf(&t->script, "gh_tarball cinderai/cinder \"$S/cinder-src.tar.gz\" %s\nunpack \"$S/cinder-src.tar.gz\" \"$S/src\"\nF=\n"
-                        "for n in compose.yaml compose.yml docker-compose.yml docker/compose.yaml docker/compose.yml docker/docker-compose.yml container/compose.yaml container/compose.yml containers/compose.yaml containers/compose.yml deploy/container/compose.yaml deploy/container/compose.yml; do if [ -f \"$S/src/$n\" ]; then F=$n; break; fi; done\n"
-                        "if [ -z \"$F\" ]; then rm -rf \"$S\"; fail \"the %s branch of cinder has no container files yet. Nothing was changed. Pick This machine, or try again when they are out\"; fi\n",
-            branch, branch);
-    doesf(t, "download the %s branch of cinder and look for its container files. If they are not published yet it stops there and changes nothing", branch);
-    sb_add(&t->script, "if [ -e \"$P/container\" ]; then mv \"$P/container\" \"$P/container.bak-$(date +%Y%m%d-%H%M%S)\"; fi\nmv \"$S/src\" \"$P/container\"; rm -rf \"$S\"\n"
-                       "say \"the container files are in $P/container\"\n"
-                       "echo \"The installer does not start the container itself yet. Read the notes next to $F, then: cd $P/container && $DC -f $F up -d\"\n");
-    doesf(t, "put them in %s/container and show the command that starts her (it does not start the container itself yet)", prefix);
+    sb_addf(&t->script, "command -v %s >/dev/null 2>&1 || fail \"%s is not installed\"\n%s info >/dev/null 2>&1 || fail \"%s is installed but does not answer. Start it, or add yourself to the docker group and log in again\"\n", e, e, e, e);
+    sb_add(&t->script, "mkdir -p \"$S\" || fail \"cant write to $P, pick a folder you own\"\n"
+                       "get_repo() {\n"
+                       "  d=\"$P/$1\"\n"
+                       "  if [ -d \"$d/.git\" ]; then say \"updating $1\"; git -C \"$d\" pull -q --ff-only || fail \"could not update $d, look at it with git status\"; return 0; fi\n"
+                       "  say \"downloading $1 ($2)\"\n"
+                       "  if [ ! -e \"$d\" ] && command -v git >/dev/null 2>&1 && GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b \"$2\" \"https://github.com/cinderai/$1\" \"$d\" 2>/dev/null; then return 0; fi\n"
+                       "  gh_tarball \"cinderai/$1\" \"$S/$1.tar.gz\" \"$2\"\n  unpack \"$S/$1.tar.gz\" \"$S/$1\"\n"
+                       "  for k in container/cinder.env container/.env; do if [ -f \"$d/$k\" ]; then mkdir -p \"$S/$1/container\"; cp -p \"$d/$k\" \"$S/$1/$k\"; fi; done\n"
+                       "  rm -rf \"$d\"; mv \"$S/$1\" \"$d\"\n}\n");
+    sb_addf(&t->script, "get_repo cinder %s\nget_repo cinder-ui %s\nrm -rf \"$S\"\n[ -f \"$P/cinder/container/run.sh\" ] || fail \"the %s branch of cinder has no container files yet, pick another channel\"\nsay \"the files are in $P/cinder/container\"\n", branch, ui, branch);
+    doesf(t, "download cinder (%s) and cinder-ui (%s) into %s, or update them when they are there", branch, ui, prefix);
+
+    if (!(t = task_add(out, "container-config", "Write the config", 0))) return;
+    task_header(&t->script, c, prefix, h->user);
+    sbuf env = {0};
+    render_container_env(c, ml, &env);
+    sb_addf(&t->script, "F=\"$P/cinder/container/cinder.env\"\numask 077\ncat > \"$F.new\" <<'CINDER_ENV_END'\n%sCINDER_ENV_END\n", env.s);
+    sb_free(&env);
+    merge_env(&t->script, "$F");
+    sb_addf(&t->script, "o=$(sed -n 's/^WEB_KEY=//p' \"$F\" 2>/dev/null | head -n1)\n[ -n \"$o\" ] && [ %d = 0 ] || o=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \\n')\n"
+                        "sed \"s|^WEB_KEY=@AUTO@\\$|WEB_KEY=$o|\" \"$F.new\" > \"$F.key\" && mv \"$F.key\" \"$F.new\"\n"
+                        "if [ -f \"$F\" ] && ! cmp -s \"$F\" \"$F.new\"; then cp -p \"$F\" \"$F.bak-$(date +%%Y%%m%%d-%%H%%M%%S)\"; say \"old config saved next to it\"; fi\n"
+                        "mv \"$F.new\" \"$F\"\nchmod 600 \"$F\"\nsay \"wrote $F (mode 600)\"\n", cfg_on(c, F_REGEN));
+    doesf(t, "write %s/cinder/container/cinder.env (mode 600, an old one is backed up and what you added stays)", prefix);
+
+    if (!(t = task_add(out, "container", "Build and start her", 0))) return;
+    task_header(&t->script, c, prefix, h->user);
+    snprintf(opts, sizeof(opts), "%s%s", ollama ? " --ollama" : "", whisper ? " --whisper" : "");
+    sb_addf(&t->script, "export CINDER_ENGINE=%s CINDER_UI_DIR=\"$P/cinder-ui\"\nG=\n", e);
+    if (opts[0] && !cfg_cpu(c)) sb_add(&t->script, "if command -v nvidia-ctk >/dev/null 2>&1; then G=--gpu; else echo \"note: the NVIDIA Container Toolkit is not installed, so the models run on the CPU. cinder/docs/CONTAINERS.md says how to add it\"; fi\n");
+    sb_addf(&t->script, "sh \"$P/cinder/container/run.sh\" prepare --bot-only%s $G\nsh \"$P/cinder/container/run.sh\"\n", opts);
+    doesf(t, "build her image with %s (a few minutes the first time), check the config and start her", e);
+    if (ollama) does(t, "run Ollama in a container next to her and download the models%s", "");
+    if (whisper) does(t, "run speech to text in a container next to her%s", "");
+    if (strstr(cfg_get(c, F_AU_CHAT), "127.0.0.1") && api_on(c, MK_CHAT)) does(t, "reach the Ollama on this machine as host.docker.internal: it has to listen on more than 127.0.0.1 (OLLAMA_HOST=0.0.0.0)%s", "");
+}
+
+static void container_verify(const cfg *c, task *t)
+{
+    sb_addf(&t->script, "ok() { echo \"CHECK|$1|ok|$2\"; }\nbad() { echo \"CHECK|$1|fail|$2\"; }\nE=%s; command -v \"$E\" >/dev/null 2>&1 || E=podman\nfor n in cinder%s%s; do if [ \"$(\"$E\" inspect -f '{{.State.Running}}' \"$n\" 2>/dev/null)\" = true ]; then ok \"$n\" \"the container runs\"; else bad \"$n\" \"not running, look at: $E logs $n\"; fi; done\n", engine_for(c, NULL),
+            local_on(c, MK_CHAT) || local_on(c, MK_VISION) ? " cinder-ollama" : "", local_on(c, MK_STT) ? " cinder-whisper" : "");
+    sb_add(&t->script, "i=0; up=0\nwhile [ $i -lt 20 ]; do if \"$E\" logs cinder 2>&1 | grep -q 'cinder is up as'; then up=1; break; fi; i=$((i+1)); sleep 2; done\n"
+                       "if [ $up = 1 ]; then ok login \"she logged in to Discord\"; else bad login \"no login seen yet. Check the token and guild id, then: $E logs cinder\"; fi\n");
+    does(t, "check that the containers run and that she logged in to Discord%s", "");
 }
 
 #define CONFIG_VERDICT                                                                                                              \
@@ -521,7 +599,7 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
     int sys = !cfg_user_units(c), bot = cfg_on(c, F_BOT);
     task *t;
     if (cfg_container(c)) {
-        container_tasks(c, h, prefix, out);
+        container_tasks(c, h, ml, prefix, out);
         return;
     }
     if (cfg_updating(c)) {
@@ -872,13 +950,7 @@ void tasks_build(const cfg *c, const hw *h, const model_list *ml, task_list *out
         sb_add(&t->script, "umask 077\ncat > \"$P/cinder.env.new\" <<'CINDER_ENV_END'\n");
         sb_add(&t->script, env.s);
         sb_addf(&t->script, "CINDER_ENV_END\nREGEN=%d\n", cfg_on(c, F_REGEN));
-        sb_addf(&t->script, "if [ -f \"$P/cinder.env\" ]; then\n  awk -v carry=\" %s \" -v managed=\" %s \" '\n"
-                            "    function key(l) { return substr(l, 1, index(l, \"=\") - 1) }\n"
-                            "    FNR == NR { if ($0 ~ /^[A-Z][A-Z0-9_]*=/) { k = key($0); if (!(k in old)) order[++n] = k; old[k] = substr($0, length(k) + 2) } next }\n"
-                            "    /^[A-Z][A-Z0-9_]*=/ { k = key($0); seen[k] = 1; if ($0 == k \"=\" && index(carry, \" \" k \" \") && old[k] != \"\") { print k \"=\" old[k]; next } }\n"
-                            "    { print }\n"
-                            "    END { for (i = 1; i <= n; i++) if (!(order[i] in seen) && !index(managed, \" \" order[i] \" \")) print order[i] \"=\" old[order[i]] }\n"
-                            "  ' \"$P/cinder.env\" \"$P/cinder.env.new\" > \"$P/cinder.env.merge\" && mv \"$P/cinder.env.merge\" \"$P/cinder.env.new\"\nfi\n", ENV_CARRY, ENV_MANAGED);
+        merge_env(&t->script, "$P/cinder.env");
         sb_add(&t->script, "gen() { python3 -c 'import secrets,sys; print(secrets.token_hex(int(sys.argv[1])))' \"$1\"; }\n"
                            "keep() {\n  v=$(sed -n \"s/^$1=//p\" \"$P/cinder.env.new\" | head -n1)\n  o=$(sed -n \"s/^$1=//p\" \"$P/cinder.env\" 2>/dev/null | head -n1)\n"
                            "  if [ \"$v\" = @AUTO@ ]; then if [ -n \"$o\" ] && [ \"$REGEN\" = 0 ]; then v=$o; else v=$(gen \"$2\"); fi; sed -i \"s|^$1=@AUTO@\\$|$1=$v|\" \"$P/cinder.env.new\"; fi\n"
@@ -1020,8 +1092,7 @@ void verify_build(const cfg *c, const model_list *ml, task_list *out)
     services_list(c, svcs, sizeof(svcs));
     if (cfg_container(c)) {
         t->root = 0;
-        sb_add(&t->script, "true\n");
-        does(t, "nothing to check yet%s", "");
+        container_verify(c, t);
         return;
     }
     sb_add(&t->script, "P=");

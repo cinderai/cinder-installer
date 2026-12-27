@@ -227,10 +227,16 @@ static int sudo_password(app *a)
     }
 }
 
+static void find_servers(app *a);
+
 static int container_target(app *a)
 {
     char why[300];
-    if (app_gate(a, S_TARGET, why, sizeof(why), NULL)) return ask_field(a, F_PREFIX);
+    if (app_gate(a, S_TARGET, why, sizeof(why), NULL)) {
+        int r = ask_field(a, F_PREFIX);
+        if (!r) find_servers(a);
+        return r;
+    }
     errline(why);
     return eof_seen ? QUIT : step_target(a);
 }

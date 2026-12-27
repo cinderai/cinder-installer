@@ -390,6 +390,7 @@ void prefill_parse(app *a, const char *text);
 int app_ssh_hosts(app *a, ssh_host *out, int cap);
 int app_use_ssh(app *a, const char *name, char *msg, size_t cap);
 void app_target_changed(app *a);
+void render_container_env(const cfg *c, const model_list *ml, sbuf *out);
 int app_gate(app *a, int step, char *why, size_t cap, int *bad);
 const char *app_part_text(app *a, int kind, char *out, size_t cap);
 void app_impact(app *a, char *out, size_t cap);
